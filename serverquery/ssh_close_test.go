@@ -36,12 +36,13 @@ type sshTestServer struct {
 	hostKey  ssh.PublicKey
 	// connGone is closed when the client's connection has ended, however it
 	// ended: the client closing it, or the server dropping it.
-	connGone chan struct{}
-	conns    []*ssh.ServerConn
-	wg       sync.WaitGroup
-	mu       sync.Mutex
-	goneOnce sync.Once
-	stopOnce sync.Once
+	connGone        chan struct{}
+	conns           []*ssh.ServerConn
+	wg              sync.WaitGroup
+	mu              sync.Mutex
+	goneOnce        sync.Once
+	stopOnce        sync.Once
+	closeConnOnQuit bool
 }
 
 func startSSHServer(t *testing.T) *sshTestServer {
@@ -129,25 +130,25 @@ func (s *sshTestServer) serve(conn net.Conn, config *ssh.ServerConfig) {
 			continue
 		}
 		s.wg.Add(1)
-		go s.session(channel, sessionRequests)
+		go s.session(sconn, channel, sessionRequests)
 	}
 	// The channel list ends with the connection.
 	s.goneOnce.Do(func() { close(s.connGone) })
 }
 
-func (s *sshTestServer) session(channel ssh.Channel, requests <-chan *ssh.Request) {
+func (s *sshTestServer) session(sconn *ssh.ServerConn, channel ssh.Channel, requests <-chan *ssh.Request) {
 	defer s.wg.Done()
 	for request := range requests {
 		isShell := request.Type == "shell"
 		_ = request.Reply(isShell, nil)
 		if isShell {
 			s.wg.Add(1)
-			go s.shell(channel)
+			go s.shell(sconn, channel)
 		}
 	}
 }
 
-func (s *sshTestServer) shell(channel ssh.Channel) {
+func (s *sshTestServer) shell(sconn *ssh.ServerConn, channel ssh.Channel) {
 	defer s.wg.Done()
 	_, _ = channel.Write([]byte("TS3\n\rWelcome to the TeamSpeak 3 ServerQuery interface.\n\r"))
 	reader := bufio.NewReader(channel)
@@ -157,6 +158,10 @@ func (s *sshTestServer) shell(channel ssh.Channel) {
 			return
 		}
 		if !answer(channel, strings.TrimSpace(line)) {
+			if s.closeConnOnQuit {
+				_ = sconn.Close()
+			}
+
 			return
 		}
 	}
@@ -291,4 +296,24 @@ func TestSSH_ReleasesTheConnectionWhenTheServerEndsTheSession(t *testing.T) {
 	requireClosed(t, server.connGone, "the server ended the session")
 	server.stop()
 	requireGoroutinesAtMost(t, baseline)
+}
+
+// When the server hangs up the whole SSH connection on quit, the SSH mux loop
+// can close the underlying TCP socket before Disconnect calls conn.Close.
+// Disconnect must treat that net.ErrClosed as a clean close.
+func TestSSH_DisconnectToleratesServerClosingConnection(t *testing.T) {
+	server := startSSHServer(t)
+	server.closeConnOnQuit = true
+	c := connectedClient(t, server)
+
+	_, err := c.GetVersion(t.Context())
+	if err != nil {
+		t.Fatalf("GetVersion: %v", err)
+	}
+	err = c.Disconnect(t.Context())
+	if err != nil {
+		t.Fatalf("Disconnect: %v", err)
+	}
+
+	requireClosed(t, server.connGone, "Disconnect")
 }

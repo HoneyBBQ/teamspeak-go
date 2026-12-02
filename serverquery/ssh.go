@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"strings"
 	"time"
 
@@ -266,7 +267,11 @@ func (d sshDialer) open(ctx context.Context) (engine.Transport, error) {
 	closeAll := func() error {
 		_ = shell.Close()
 		err := conn.Close()
-		if errors.Is(err, io.EOF) {
+		// When the server hangs up the connection on quit (as TeamSpeak 6
+		// 6.0.0-beta14 does), x/crypto/ssh's mux loop may already have closed
+		// the underlying net.Conn before conn.Close runs, returning
+		// net.ErrClosed alongside or instead of io.EOF.
+		if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) {
 			err = nil
 		}
 
