@@ -3,6 +3,106 @@
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org);
 from v1.0.0 on, a breaking change needs a new major version and import path.
 
+## v1.0.0-beta.28 (2026-12-08)
+
+### Added
+
+- New 1.0 stable package `github.com/honeybbq/teamspeak-go/file/classic`:
+  `classic.New(c, classic.Options{})` binds classic TCP file transfer (port
+  30033), avatars and icons to any `classic.Client` (both `*client.Client` and
+  `*serverquery.Client` over TCP/SSH), inheriting transport defaults (`Dialer`,
+  `Host`, `IdleTimeout`, `Trace`, `MaxSize`) across calls. Exposes `List`,
+  `ListRecursive`, `GetInfo`, `Delete`, `CreateDirectory`, `Rename`, `Stop`,
+  `ListActive`, `InitUpload`, `InitDownload`, `Upload`, `Download`,
+  `UploadData`, `DownloadData`, `Dial`, `UploadAvatar`, `DownloadAvatar`,
+  `RemoveAvatar`, `UploadIcon`, `DownloadIcon`, `RemoveIcon`, `AvatarPath`,
+  `IconPath` and `ErrTransfer`.
+- New experimental package `github.com/honeybbq/teamspeak-go/file/s3`:
+  `s3.New(c, s3.Options{})` binds TeamSpeak 6 S3 file transfer, avatars and
+  icons over presigned HTTPS URLs to any `s3.Client`, owning its own
+  `Command*`/`Notify*` constants and per-request response specs without
+  coupling into `client`, `commands` or `notify`. Exposes `InitUpload`,
+  `InitDownload`, `CompleteUpload`, `List`, `Delete`, `DeleteFiles`, `Rename`,
+  `RenameFiles`, `Upload`, `Download`, `UploadData`, `DownloadData`,
+  `UploadAvatar`, `DownloadAvatar`, `RemoveAvatar`, `UploadIcon`,
+  `DownloadIcon`, `RemoveIcon`, `AvatarPath`, `IconPath`, `ErrTransfer`,
+  `*TransferError` and `*UnsupportedError`.
+- `(*client.Client).Address()` (configured target address) and
+  `(*client.Client).RemoteHost()` (bare resolved peer host without port or
+  IPv6 brackets, `""` when disconnected), plus
+  `(*serverquery.Client).RemoteHost()` (peer host for TCP/SSH, `""` for
+  WebQuery/Custom or when disconnected).
+- `client.ViewServer` on `ServerView.Server`: 19 strongly typed server setting
+  fields (`Name`, `PhoneticName`, `IconID`, `BannerURL`, `BannerImageURL`,
+  `BannerMode`, `BannerInterval`, `WelcomeMessage`, `MaxClients`,
+  `ReservedSlots`, `CodecEncryptionMode`, `HostMessage`, `HostMessageMode`,
+  `HostButtonTooltip`, `HostButtonURL`, `HostButtonImageURL`,
+  `DefaultServerGroup`, `DefaultChannelGroup`, `DefaultChannelAdminGroup`)
+  plus `Raw` (`teamspeak.Properties`) and `Clone()`.
+- `(*client.Client).SetQueryLogin` returning `client.QueryLoginCreated`
+  (`Name` and redacted `Password`), and `(*serverquery.Client).AddQueryLogin`,
+  `ListQueryLogins` and `DeleteQueryLogin` with `serverquery.QueryLogin`,
+  `serverquery.QueryLoginCreated`, `serverquery.QueryLoginOptions` and
+  `serverquery.QueryLoginListOptions`.
+- `teamspeak.ServerCapabilities` and `teamspeak.UIDAlgorithm` (canonical
+  definitions in root `teamspeak`, re-exported by `client` and `identity`).
+
+### Changed
+
+- **Breaking:** Classic TCP file transfer moved from root `teamspeak` and
+  `client` (`ListFiles`, `GetFileInfo`, `DeleteFile`, `CreateDirectory`,
+  `RenameFile`, `StopFileTransfer`, `ListActiveTransfers`, `InitFileUpload`,
+  `InitFileDownload`, `UploadFile`, `DownloadFile`, `ListFilesRecursive`,
+  `UploadFileData`, `DownloadFileData`, `DialFileTransfer`, `UploadAvatar`,
+  `DownloadAvatar`, `RemoveAvatar`, `UploadIcon`, `DownloadIcon`, `RemoveIcon`,
+  `ErrFileTransfer`, `ClientFileTransferID`, `ServerFileTransferID`) into
+  `file/classic`. Migrate by binding `files := classic.New(c, classic.Options{})`
+  and calling `files.Upload`, `files.Download`, `files.UploadAvatar`, etc.
+- **Breaking:** TeamSpeak 6 S3 file transfer moved from `client` (`*S3*`
+  methods, types and errors) into `file/s3` (`s3.New(c, s3.Options{})`).
+- **Breaking:** `teamspeak.IconFileName(id)` now returns the bare filename
+  `"icon_<id>"` without a leading slash; use `classic.IconPath(id)`
+  (`"/icon_<id>"`) for classic TCP transfers and `s3.IconPath(id)`
+  (`"/icons/icon_<id>"`) for TeamSpeak 6 S3 transfers.
+- **Breaking:** `(*client.Client).Host()` is replaced by `Address()` and
+  `RemoteHost()`.
+- **Breaking:** `ServerView.Server` is now typed `client.ViewServer` instead of
+  `teamspeak.Properties`, replacing `ServerView.ServerName()`,
+  `ServerView.ServerIconID()` and `ServerView.ServerBannerImageURL()` with
+  `v.Server.Name`, `v.Server.IconID` and `v.Server.BannerImageURL` (raw wire
+  properties remain available at `v.Server.Raw`).
+- **Breaking:** Query-login commands moved to protocol-specific clients:
+  `SetQueryLogin` on `client.Client`, and `AddQueryLogin`, `ListQueryLogins`
+  and `DeleteQueryLogin` on `serverquery.Client` (removed from shared
+  `teamspeak.Commands`).
+- **Breaking:** Experimental `s3ft_*` and `*stream*` wire constants moved out
+  of stable `commands` and `notify` into `file/s3` (`Command*`/`Notify*`) and
+  `stream` (`Command*`/`Notify*`), and `stream.UnsupportedError.Family` is now
+  `teamspeak.ServerFamily`.
+- **Graduated to 1.0 stable:** All 10 stable packages (`teamspeak`, `client`,
+  `file/classic`, `commands`, `notify`, `identity`, `errcode`, `perm`, `prop`,
+  `versions`) now carry zero `Experimental:` APIs — graduating `ServerView`,
+  `ViewStatus`, `VoiceReceiver`, `Client.GetServerVariables`, `ChannelTree`
+  and event `Previous` fields. Experimental status now lives strictly on
+  `file/s3`, `serverquery` and `stream`.
+
+### Security
+
+- `file/s3` egress hardening: `UploadData` and `DownloadData` enforce
+  `https://` presigned URLs by default (plain `http://` requires explicit
+  `s3.TransferOptions{AllowInsecureHTTP: true}`), reject non-HTTP(S) schemes
+  and malformed URLs without echoing URLs or signature parameters in errors,
+  redact `URL` in `UploadInfo`/`DownloadInfo` (`String`, `GoString`,
+  `LogValue`), never follow HTTP 3xx redirects, and strip ambient `CookieJar`
+  values on a shallow copy of the caller's `*http.Client` without mutating it.
+
+### Fixed
+
+- **Issue #230:** TeamSpeak 6 S3 icon uploads, downloads and deletions now use
+  `/icons/icon_<id>` (`s3.IconPath`) instead of `/icon_<id>`, matching
+  TeamSpeak 6 `6.0.0-beta14` server expectations even when channel 0 already
+  contains avatars.
+
 ## v1.0.0-beta.27 (2026-11-28)
 
 ### Added
