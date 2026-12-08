@@ -15,6 +15,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 )
 
 // requireServerAdmin puts the shared client in the Server Admin group for the
@@ -43,6 +44,8 @@ func requireServerAdmin(t *testing.T, p livePair) {
 func TestLive_AvatarUploadSeenAndDownloadedByABystander(t *testing.T) {
 	p := requireLivePair(t)
 	requireServerAdmin(t, p)
+	subjectFiles := classic.New(p.subject, classic.Options{})
+	observerFiles := classic.New(p.observer, classic.Options{})
 	updated := listen(t, p.observer.OnClientUpdated)
 	data := []byte(fmt.Sprintf("not really a picture %d", time.Now().UnixNano()))
 	sum := md5.Sum(data) //nolint:gosec // see the import
@@ -50,10 +53,10 @@ func TestLive_AvatarUploadSeenAndDownloadedByABystander(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := cleanupContext()
 		defer cancel()
-		_, _ = p.subject.RemoveAvatar(ctx)
+		_, _ = subjectFiles.RemoveAvatar(ctx)
 	})
 
-	got, err := p.subject.UploadAvatar(t.Context(), data, teamspeak.FileTransferOptions{})
+	got, err := subjectFiles.UploadAvatar(t.Context(), data, classic.TransferOptions{})
 	requireNoErr(t, err)
 	if got != want {
 		t.Fatalf("UploadAvatar = %q, want the MD5 %q", got, want)
@@ -62,42 +65,46 @@ func TestLive_AvatarUploadSeenAndDownloadedByABystander(t *testing.T) {
 		return e.ClientID == p.subject.ClientID() && e.Changes.Avatar != nil && *e.Changes.Avatar == want
 	})
 
-	name, err := teamspeak.AvatarFileName(p.subject.UID())
-	requireNoErr(t, err)
-	files, err := p.subject.ListFiles(t.Context(), 0, "/", teamspeak.FileOptions{})
-	requireNoErr(t, err)
-	found := false
-	for _, f := range files {
-		found = found || f.Name == name
-	}
-	if !found {
-		t.Errorf("channel 0 holds no %s: %v", name, files)
-	}
+	requireAvatarListed(t, subjectFiles, p.subject.UID())
 
-	blob, ok, err := p.observer.DownloadAvatar(t.Context(), p.subject.UID(), teamspeak.FileTransferOptions{})
+	blob, ok, err := observerFiles.DownloadAvatar(t.Context(), p.subject.UID(), classic.TransferOptions{})
 	requireNoErr(t, err)
 	if !ok || !bytes.Equal(blob, data) {
 		t.Fatalf("DownloadAvatar = %q, %v, want the uploaded bytes", blob, ok)
 	}
 
-	removed, err := p.subject.RemoveAvatar(t.Context())
+	removed, err := subjectFiles.RemoveAvatar(t.Context())
 	requireNoErr(t, err)
 	if !removed {
 		t.Error("RemoveAvatar found nothing to remove")
 	}
-	requireAvatarGone(t, p)
+	requireAvatarGone(t, p, subjectFiles, observerFiles)
+}
+
+func requireAvatarListed(t *testing.T, files *classic.Files, uid teamspeak.UID) {
+	t.Helper()
+	name, err := teamspeak.AvatarFileName(uid)
+	requireNoErr(t, err)
+	entries, err := files.List(t.Context(), 0, "/", classic.FileOptions{})
+	requireNoErr(t, err)
+	for _, f := range entries {
+		if f.Name == name {
+			return
+		}
+	}
+	t.Errorf("channel 0 holds no %s: %v", name, entries)
 }
 
 // requireAvatarGone checks the subject's avatar is absent, and that removing
 // it again finds nothing.
-func requireAvatarGone(t *testing.T, p livePair) {
+func requireAvatarGone(t *testing.T, p livePair, subjectFiles, observerFiles *classic.Files) {
 	t.Helper()
-	_, ok, err := p.observer.DownloadAvatar(t.Context(), p.subject.UID(), teamspeak.FileTransferOptions{})
+	_, ok, err := observerFiles.DownloadAvatar(t.Context(), p.subject.UID(), classic.TransferOptions{})
 	requireNoErr(t, err)
 	if ok {
 		t.Error("after removal DownloadAvatar still found the avatar")
 	}
-	removed, err := p.subject.RemoveAvatar(t.Context())
+	removed, err := subjectFiles.RemoveAvatar(t.Context())
 	requireNoErr(t, err)
 	if removed {
 		t.Error("a second RemoveAvatar removed something")
@@ -107,7 +114,8 @@ func requireAvatarGone(t *testing.T, p livePair) {
 func TestLive_AvatarOverTheSizeLimitIsRefused(t *testing.T) {
 	p := requireLivePair(t)
 	requireServerAdmin(t, p)
-	_, err := p.subject.UploadAvatar(t.Context(), make([]byte, 200_001), teamspeak.FileTransferOptions{})
+	_, err := classic.New(p.subject, classic.Options{}).
+		UploadAvatar(t.Context(), make([]byte, 200_001), classic.TransferOptions{})
 	if !errors.Is(err, errcode.PermissionInvalidSize) {
 		t.Errorf("UploadAvatar over the limit = %v, want error 2565", err)
 	}
@@ -116,10 +124,12 @@ func TestLive_AvatarOverTheSizeLimitIsRefused(t *testing.T) {
 func TestLive_IconUploadSetOnAChannelAndReadBack(t *testing.T) {
 	p := requireLivePair(t)
 	requireServerAdmin(t, p)
+	subjectFiles := classic.New(p.subject, classic.Options{})
+	observerFiles := classic.New(p.observer, classic.Options{})
 	admin := requireAdmin(t)
 	data := []byte(fmt.Sprintf("\x89PNG icon %d", time.Now().UnixNano()))
 
-	id, err := p.subject.UploadIcon(t.Context(), data, teamspeak.FileTransferOptions{})
+	id, err := subjectFiles.UploadIcon(t.Context(), data, classic.TransferOptions{})
 	requireNoErr(t, err)
 	if id != teamspeak.IconIDOf(data) {
 		t.Fatalf("UploadIcon = %d, want %d", id, teamspeak.IconIDOf(data))
@@ -127,7 +137,7 @@ func TestLive_IconUploadSetOnAChannelAndReadBack(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		_ = p.subject.RemoveIcon(ctx, id)
+		_ = subjectFiles.RemoveIcon(ctx, id)
 	})
 	cid, err := admin.CreateChannel(t.Context(), teamspeak.ChannelCreateOptions{
 		Name: fmt.Sprintf("ts-go-icon-%d", time.Now().UnixNano()%1e6),
@@ -145,7 +155,7 @@ func TestLive_IconUploadSetOnAChannelAndReadBack(t *testing.T) {
 	if ch.IconID != id {
 		t.Errorf("the channel's IconID = %d, want %d", ch.IconID, id)
 	}
-	blob, ok, err := p.observer.DownloadIcon(t.Context(), id, teamspeak.FileTransferOptions{})
+	blob, ok, err := observerFiles.DownloadIcon(t.Context(), id, classic.TransferOptions{})
 	requireNoErr(t, err)
 	if !ok || !bytes.Equal(blob, data) {
 		t.Errorf("DownloadIcon = %q, %v", blob, ok)
@@ -161,7 +171,8 @@ func TestLive_IconUploadSetOnAChannelAndReadBack(t *testing.T) {
 func TestLive_IconOverTheSizeLimitIsRefused(t *testing.T) {
 	p := requireLivePair(t)
 	requireServerAdmin(t, p)
-	_, err := p.subject.UploadIcon(t.Context(), make([]byte, 8193), teamspeak.FileTransferOptions{})
+	_, err := classic.New(p.subject, classic.Options{}).
+		UploadIcon(t.Context(), make([]byte, 8193), classic.TransferOptions{})
 	if !errors.Is(err, errcode.PermissionInvalidSize) {
 		t.Errorf("UploadIcon over the limit = %v, want error 2565", err)
 	}

@@ -323,31 +323,20 @@ func countTrailingZeros(data []byte) int {
 }
 
 // UIDAlgorithm names the hash a server uses for client_unique_identifier.
-// Later versions may add algorithms; a switch over them should have a default
-// case.
-//
-// TeamSpeak 3 hashes the public key with SHA-1 (20 bytes); TeamSpeak 6 switched
-// to SHA-256 (32 bytes). The algorithm is not negotiated on the wire, so a
-// client that guesses wrong computes a uid that matches nothing the server
-// sends, and recognising itself by uid silently fails.
-type UIDAlgorithm string
+// It is teamspeak.UIDAlgorithm.
+type UIDAlgorithm = teamspeak.UIDAlgorithm
 
 const (
 	// UIDSHA1 is TeamSpeak 3's uid hash.
-	UIDSHA1 UIDAlgorithm = "sha1"
-	// UIDSHA256 is TeamSpeak 6's.
-	UIDSHA256 UIDAlgorithm = "sha256"
+	UIDSHA1 = teamspeak.UIDSHA1
+	// UIDSHA256 is TeamSpeak 6's uid hash.
+	UIDSHA256 = teamspeak.UIDSHA256
 )
 
 // UIDAlgorithmForVersion picks the uid hash from a virtualserver_version
 // string, such as "6.0.0-beta13.1".
 func UIDAlgorithmForVersion(version string) UIDAlgorithm {
-	major, err := strconv.Atoi(strings.SplitN(version, ".", 2)[0])
-	if err != nil || major < 6 {
-		return UIDSHA1
-	}
-
-	return UIDSHA256
+	return teamspeak.UIDAlgorithmForVersion(version)
 }
 
 // UID returns the unique identifier of a public key, in TeamSpeak's encoding,

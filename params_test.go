@@ -447,17 +447,6 @@ func TestAddTempPassword_SendsThePasswordAndRefusesNone(t *testing.T) {
 }
 
 // Several files are a row group, name=…|name=…, as the server takes a list.
-// One parameter joining the names escaped each pipe, and the server read it
-// as a single file.
-func TestDeleteFile_SendsARowGroup(t *testing.T) {
-	line := encoded(t, func(c *Commands) error {
-		return c.DeleteFile(t.Context(), 3, []string{"/a b", "c"}, FileOptions{})
-	})
-	if want := `ftdeletefile cid=3 cpw= name=\/a\sb|name=\/c`; line != want {
-		t.Errorf("DeleteFile sent %q, want %q", line, want)
-	}
-}
-
 // A command defined to answer with a row fails with ErrNoData when the server
 // acknowledges it without one, or without the field that row must hold.
 func TestRequiredRowsFailWithErrNoData(t *testing.T) {
@@ -488,12 +477,6 @@ func TestRequiredRowsFailWithErrNoData(t *testing.T) {
 		},
 		"GetMessage": func(c *Commands) error {
 			return errOf(c.GetMessage(t.Context(), 1))
-		},
-		"InitFileUpload": func(c *Commands) error {
-			return errOf(c.InitFileUpload(t.Context(), 1, "/a", 1, FileUploadOptions{}))
-		},
-		"InitFileDownload": func(c *Commands) error {
-			return errOf(c.InitFileDownload(t.Context(), 1, "/a", FileDownloadOptions{}))
 		},
 		"GetServerInfo": func(c *Commands) error {
 			return errOf(c.GetServerInfo(t.Context()))
@@ -628,10 +611,7 @@ func TestEveryListTreatsAnEmptyResultAsEmpty(t *testing.T) {
 		"ListServerGroupPermissions": func(c *Commands) error {
 			return errOf(c.ListServerGroupPermissions(t.Context(), 1, PermissionListOptions{}))
 		},
-		"ListFiles": func(c *Commands) error {
-			return errOf(c.ListFiles(t.Context(), 1, "/", FileOptions{}))
-		},
-		"GetClientIDs":            func(c *Commands) error { return errOf(c.GetClientIDs(t.Context(), "u")) },
+		"GetClientIDs": func(c *Commands) error { return errOf(c.GetClientIDs(t.Context(), "u")) },
 		"GetServerGroupsByClient": func(c *Commands) error { return errOf(c.GetServerGroupsByClient(t.Context(), 1)) },
 		"ListBindings": func(c *Commands) error {
 			return errOf(c.ListBindings(t.Context(), BindingListOptions{}))
@@ -656,31 +636,13 @@ func TestEveryListTreatsAnEmptyResultAsEmpty(t *testing.T) {
 	}
 }
 
-// An upload does not replace an existing file unless asked to.
-func TestInitFileUploadDoesNotOverwriteByDefault(t *testing.T) {
-	line := encoded(t, func(c *Commands) error {
-		return errOf(c.InitFileUpload(t.Context(), 1, "/a.txt", 3, FileUploadOptions{}))
-	})
-	if !strings.Contains(line, " overwrite=0") {
-		t.Errorf("sent %q, want overwrite=0", line)
-	}
-}
-
-// The parameter rules both SDKs share: ftrenamefile always carries cpw, and
-// tcid with tcpw only for a move into another channel; logview always sends
-// reverse and instance, lines only above 0; a permission with id 0 is
-// refused.
+// The parameter rules both SDKs share: logview always sends reverse and
+// instance, lines only above 0; a permission with id 0 is refused.
 func TestParameterEncodingParity(t *testing.T) {
 	cases := map[string]struct {
 		run  func(c *Commands) error
 		want string
 	}{
-		"rename in place": {func(c *Commands) error {
-			return c.RenameFile(t.Context(), 1, "/a", "/b", FileRenameOptions{})
-		}, `ftrenamefile cid=1 oldname=\/a newname=\/b cpw=`},
-		"rename into another channel": {func(c *Commands) error {
-			return c.RenameFile(t.Context(), 1, "/a", "/b", FileRenameOptions{TargetChannelID: 2})
-		}, `ftrenamefile cid=1 oldname=\/a newname=\/b cpw= tcid=2 tcpw=`},
 		"log with defaults": {func(c *Commands) error {
 			return errOf(c.ViewLog(t.Context(), LogViewOptions{}))
 		}, "logview reverse=0 instance=0"},

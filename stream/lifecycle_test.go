@@ -10,7 +10,6 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 // A 5635 on a join request proves the stream is gone: it leaves the list, with
@@ -50,8 +49,8 @@ func TestPublish_DoesNotAdoptAStreamStoppedBeforeItsAnswer(t *testing.T) {
 		row := announcement("dead", 1)
 		ps := e.h.takeSetup(t, 0)
 		row["return_code"] = ps.returnCode
-		e.h.notify(notify.StreamStarted, row)
-		e.h.notify(notify.StreamStopped, map[string]string{"id": "dead", "reason": "3"})
+		e.h.notify(NotifyStreamStarted, row)
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": "dead", "reason": "3"})
 		ps.result <- setupResult{rows: []map[string]string{row}}
 		err := <-done
 		var ended *EndedError

@@ -6,13 +6,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"net"
 	"testing"
 	"time"
 
 	"github.com/honeybbq/teamspeak-go/client"
-
-	teamspeak "github.com/honeybbq/teamspeak-go"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 )
 
 // The handler drops every command packet that claims to be unencrypted, since
@@ -21,11 +19,9 @@ import (
 // file goes up and comes back down.
 func TestLive_SessionNeedsNoUnencryptedCommands(t *testing.T) {
 	c := requireSharedClient(t)
-	addr := requireTeamSpeakAddr(t)
-	host, _, err := net.SplitHostPort(addr)
-	requireNoErr(t, err)
+	ft := classic.New(c, classic.Options{})
 
-	_, err = c.GetClientProperties(t.Context(), c.ClientID())
+	_, err := c.GetClientProperties(t.Context(), c.ClientID())
 	requireNoErr(t, err)
 
 	text := fmt.Sprintf("encrypted-only-%d", time.Now().UnixNano())
@@ -44,19 +40,13 @@ func TestLive_SessionNeedsNoUnencryptedCommands(t *testing.T) {
 	cid := c.ChannelID()
 	path := fmt.Sprintf("/ts-go-enc-%d.bin", time.Now().UnixNano())
 	payload := []byte("only encrypted commands")
-	opts := teamspeak.FileUploadOptions{Overwrite: true}
-	upload, err := c.InitFileUpload(t.Context(), cid, path, uint64(len(payload)), opts)
-	requireNoErr(t, err)
-	requireNoErr(t, teamspeak.UploadFileData(t.Context(), host, upload,
-		bytes.NewReader(payload), teamspeak.FileTransferOptions{}))
+	requireNoErr(t, ft.Upload(t.Context(), cid, path, payload, classic.UploadOptions{Overwrite: true}))
 	t.Cleanup(func() {
-		_ = c.DeleteFile(context.WithoutCancel(t.Context()), cid, []string{path}, teamspeak.FileOptions{})
+		_ = ft.Delete(context.WithoutCancel(t.Context()), cid, []string{path}, classic.FileOptions{})
 	})
-	download, err := c.InitFileDownload(t.Context(), cid, path, teamspeak.FileDownloadOptions{})
+	back, err := ft.Download(t.Context(), cid, path, classic.DownloadOptions{})
 	requireNoErr(t, err)
-	var back bytes.Buffer
-	requireNoErr(t, teamspeak.DownloadFileData(t.Context(), host, download, &back, teamspeak.FileTransferOptions{}))
-	if !bytes.Equal(back.Bytes(), payload) {
-		t.Errorf("downloaded %q, want %q", back.Bytes(), payload)
+	if !bytes.Equal(back, payload) {
+		t.Errorf("downloaded %q, want %q", back, payload)
 	}
 }

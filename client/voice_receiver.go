@@ -15,8 +15,6 @@ import (
 
 // VoicePacket is one voice or whisper packet another client sent, as the
 // server relayed it. A VoiceReceiver fills it in.
-//
-// Experimental: VoicePacket may still change in a minor release.
 type VoicePacket struct {
 	// ReceivedAt is when the datagram was read from the socket, before it was
 	// decrypted or queued for processing. It carries a monotonic clock
@@ -66,8 +64,6 @@ type VoicePacket struct {
 }
 
 // VoiceReceiverOptions are NewVoiceReceiver's optional parameters.
-//
-// Experimental: VoiceReceiverOptions may still change in a minor release.
 type VoiceReceiverOptions struct {
 	// Capacity is how many packets the receiver holds until Read takes them;
 	// 0 means 1024, about two seconds of ten people talking at once. When it
@@ -92,8 +88,6 @@ type VoiceReceiverOptions struct {
 // Its methods are safe to call from any goroutine, including event handlers.
 // When several goroutines Read one receiver, each packet goes to one of them;
 // for a second consumer that sees every packet, make a second receiver.
-//
-// Experimental: VoiceReceiver may still change in a minor release.
 type VoiceReceiver struct {
 	c *Client
 	// notify wakes one waiting Read; it holds at most one token.
@@ -132,8 +126,6 @@ const (
 )
 
 // ErrVoiceReceiverClosed is what Read returns once Close was called.
-//
-// Experimental: ErrVoiceReceiverClosed may still change in a minor release.
 var ErrVoiceReceiverClosed = errors.New("voice receiver closed")
 
 // NewVoiceReceiver returns a receiver for the voice and whisper packets this
@@ -141,8 +133,6 @@ var ErrVoiceReceiverClosed = errors.New("voice receiver closed")
 // done: until then it keeps up to Capacity packets.
 //
 // It returns ErrInvalidConfig for options it cannot use.
-//
-// Experimental: NewVoiceReceiver may still change in a minor release.
 func (c *Client) NewVoiceReceiver(opts VoiceReceiverOptions) (*VoiceReceiver, error) {
 	capacity := opts.Capacity
 	if capacity < 0 {
@@ -225,8 +215,6 @@ func (c *Client) deliverVoice(p *transport.Packet, session uint64, speaker teams
 //
 // A disconnect is not an error: Read goes on waiting for the next session's
 // packets. To stop at a disconnect, cancel ctx or Close from OnDisconnected.
-//
-// Experimental: Read may still change in a minor release.
 func (r *VoiceReceiver) Read(ctx context.Context, p *VoicePacket) error {
 	for {
 		r.mu.Lock()
@@ -271,8 +259,6 @@ func (r *VoiceReceiver) Read(ctx context.Context, p *VoicePacket) error {
 // reports whether it did. It never waits: it is for a loop driven by a clock
 // of its own, such as an audio device's, that takes what has arrived on each
 // tick. After Close it returns false.
-//
-// Experimental: TryRead may still change in a minor release.
 func (r *VoiceReceiver) TryRead(p *VoicePacket) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -287,8 +273,6 @@ func (r *VoiceReceiver) TryRead(p *VoicePacket) bool {
 // Dropped reports how many packets the receiver has dropped, since it was
 // made, for being full. Packets the network or the server lost are not in it;
 // Seq shows those.
-//
-// Experimental: Dropped may still change in a minor release.
 func (r *VoiceReceiver) Dropped() uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -300,8 +284,6 @@ func (r *VoiceReceiver) Dropped() uint64 {
 // returns ErrVoiceReceiverClosed, as does every later one. Closing again does
 // nothing. It always returns nil; it returns an error so that a receiver is an
 // io.Closer.
-//
-// Experimental: Close may still change in a minor release.
 func (r *VoiceReceiver) Close() error {
 	r.mu.Lock()
 	if r.closed {

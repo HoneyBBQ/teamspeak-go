@@ -299,10 +299,6 @@ const (
 	// including database revision number, the file transfer port, default group
 	// IDs, etc.
 	InstanceInfo = "instanceinfo"
-	// JoinStreamRequest is joinstreamrequest: asks the owner of a stream to let
-	// this client watch it, or, with is_remove=1, says it stops watching. Voice
-	// protocol only, TeamSpeak 6 only; undocumented by TeamSpeak.
-	JoinStreamRequest = "joinstreamrequest"
 	// LicenseSignMessage is licensesignmessage: signs the message with the private
 	// key of your license. TeamSpeak 6 only.
 	LicenseSignMessage = "licensesignmessage"
@@ -375,48 +371,6 @@ const (
 	QueryLoginList = "queryloginlist"
 	// Quit is quit: closes the ServerQuery connection to the server instance.
 	Quit = "quit"
-	// RequestStreamInfo is requeststreaminfo: asks for the streams a client has
-	// running, each answered with a notifystreaminfo. Voice protocol only,
-	// TeamSpeak 6 only; undocumented by TeamSpeak.
-	RequestStreamInfo = "requeststreaminfo"
-	// RespondJoinStreamRequest is respondjoinstreamrequest: the stream owner's
-	// answer to a join request: accepts with the SDP offer, or denies. Voice
-	// protocol only, TeamSpeak 6 only; undocumented by TeamSpeak.
-	RespondJoinStreamRequest = "respondjoinstreamrequest"
-	// S3FTDeleteFile is s3ft_deletefile: deletes one file from a channel's S3 file
-	// area, answered by notify_s3ft_delete. Voice protocol only, TeamSpeak 6 only;
-	// undocumented by TeamSpeak.
-	S3FTDeleteFile = "s3ft_deletefile"
-	// S3FTDeleteFiles is s3ft_deletefiles: deletes several files from channels'
-	// S3 file areas, one row per file with its own chid, answered by
-	// notify_s3ft_delete. Voice protocol only, TeamSpeak 6 only; undocumented by
-	// TeamSpeak.
-	S3FTDeleteFiles = "s3ft_deletefiles"
-	// S3FTGetPresignedURL is s3ft_getpresignedurl: asks for presigned URLs to
-	// upload (PUT) or download (GET) files in a channel's S3 file area, answered
-	// by notify_presigned_urls. Voice protocol only, TeamSpeak 6 only;
-	// undocumented by TeamSpeak.
-	S3FTGetPresignedURL = "s3ft_getpresignedurl"
-	// S3FTListFiles is s3ft_list_files: lists the files in a channel's S3 file
-	// area, answered by notify_s3ft_file_list. Voice protocol only, TeamSpeak 6
-	// only; undocumented by TeamSpeak.
-	S3FTListFiles = "s3ft_list_files"
-	// S3FTRenameFile is s3ft_renamefile: renames one file in a channel's S3 file
-	// area (key_old to key_new), answered by notify_s3ft_rename; TeamSpeak 6
-	// 6.0.0-beta13.1 copies the file with a request a storage that checks
-	// signatures refuses. Voice protocol only, TeamSpeak 6 only; undocumented by
-	// TeamSpeak.
-	S3FTRenameFile = "s3ft_renamefile"
-	// S3FTRenameFiles is s3ft_renamefiles: renames several files, one row per
-	// file with its own chid, answered by one notify_s3ft_rename. Voice protocol
-	// only, TeamSpeak 6 only; undocumented by TeamSpeak.
-	S3FTRenameFiles = "s3ft_renamefiles"
-	// S3FTUploadDoneNotification is s3ft_upload_done_notification: tells the
-	// server an upload to a channel's S3 file area is done, so it reads the
-	// channel's file list from the storage again; answered by
-	// notify_s3ft_upload_done. Voice protocol only, TeamSpeak 6 only;
-	// undocumented by TeamSpeak.
-	S3FTUploadDoneNotification = "s3ft_upload_done_notification"
 	// SendTextMessage is sendtextmessage: sends a text message to a specified
 	// target.
 	SendTextMessage = "sendtextmessage"
@@ -526,17 +480,6 @@ const (
 	// connection statistics, in answer to notifyconnectioninforequest. Voice
 	// protocol only.
 	SetConnectionInfo = "setconnectioninfo"
-	// SetupStream is setupstream: starts a stream and announces it to the channel
-	// with a notifystreamstarted. Voice protocol only, TeamSpeak 6 only;
-	// undocumented by TeamSpeak.
-	SetupStream = "setupstream"
-	// StopStream is stopstream: stops a stream. The server does not check who asks.
-	// Voice protocol only, TeamSpeak 6 only; undocumented by TeamSpeak.
-	StopStream = "stopstream"
-	// StreamSignaling is streamsignaling: relays a signalling message, a JSON
-	// string, between the owner of a stream and a viewer it accepted. Voice
-	// protocol only, TeamSpeak 6 only; undocumented by TeamSpeak.
-	StreamSignaling = "streamsignaling"
 	// TokenAdd is tokenadd: alias for privilegekeyadd.
 	TokenAdd = "tokenadd"
 	// TokenDelete is tokendelete: alias for privilegekeydelete.

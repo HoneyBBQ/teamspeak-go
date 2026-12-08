@@ -11,9 +11,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
-	"github.com/honeybbq/teamspeak-go/commands"
 	"github.com/honeybbq/teamspeak-go/errcode"
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 // usable returns why streams cannot be used now: the Streams is closed, or the
@@ -471,9 +469,9 @@ func (s *Streams) onNotification(e client.NotificationEvent) {
 		entry *teamspeak.ClientEntry
 	)
 	switch e.Name {
-	case notify.StreamClientLeft:
+	case NotifyStreamClientLeft:
 		self = s.host.ClientID()
-	case notify.JoinStreamRequest:
+	case NotifyJoinStreamRequest:
 		if clid := clidOf(e.Params); clid != 0 && e.Params["is_remove"] != "1" {
 			if found, ok := s.host.Entry(clid); ok {
 				entry = &found
@@ -493,19 +491,19 @@ func (s *Streams) dispatchLocked(
 	name string, params map[string]string, self teamspeak.ClientID, entry *teamspeak.ClientEntry,
 ) {
 	switch name {
-	case notify.StreamStarted, notify.StreamInfo:
+	case NotifyStreamStarted, NotifyStreamInfo:
 		s.onInfoLocked(params)
-	case notify.JoinStreamRequest:
+	case NotifyJoinStreamRequest:
 		s.onJoinRequestLocked(params, entry)
-	case notify.RespondJoinStreamRequest:
+	case NotifyRespondJoinStreamRequest:
 		s.onRespondLocked(params)
-	case notify.StreamSignaling:
+	case NotifyStreamSignaling:
 		s.onSignalingLocked(params)
-	case notify.StreamClientJoined:
+	case NotifyStreamClientJoined:
 		s.onClientJoinedLocked(params)
-	case notify.StreamClientLeft:
+	case NotifyStreamClientLeft:
 		s.onClientLeftLocked(params, self)
-	case notify.StreamStopped:
+	case NotifyStreamStopped:
 		if id := ID(params["id"]); id != "" {
 			s.endLocked(id, reasonOf(params), EndCauseServer)
 			s.orphans.remove(id)
@@ -731,7 +729,7 @@ func (s *Streams) ask(ctx context.Context, w *watch, id ID, message string) (*Vi
 		select {
 		case <-w.done:
 		case <-ctx.Done():
-			err = fmt.Errorf("%s: %w", commands.JoinStreamRequest, ctx.Err())
+			err = fmt.Errorf("%s: %w", CommandJoinStreamRequest, ctx.Err())
 		}
 	}
 	s.mu.Lock()
@@ -865,7 +863,7 @@ func (s *Streams) await(waitCtx context.Context, att *attempt) (*Published, erro
 	if !att.settled {
 		att.abandoned = true
 
-		return nil, fmt.Errorf("%s: %w", commands.SetupStream, waitCtx.Err())
+		return nil, fmt.Errorf("%s: %w", CommandSetupStream, waitCtx.Err())
 	}
 
 	return att.pub, att.err

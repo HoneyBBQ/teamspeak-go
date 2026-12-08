@@ -128,6 +128,7 @@ func newFakeDialer(notify bool) *fakeDialer {
 
 func (d *fakeDialer) SupportsNotifications() bool { return d.notify }
 func (d *fakeDialer) String() string              { return "fake" }
+func (d *fakeDialer) remoteHost() string          { return "" }
 func (d *fakeDialer) credentials() *login         { return d.account }
 func (d *fakeDialer) needsQuit() bool             { return d.quit }
 

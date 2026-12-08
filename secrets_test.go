@@ -12,12 +12,9 @@ import (
 func TestSecretsStayOutOfFormatting(t *testing.T) {
 	values := []any{
 		Request{command: "clientmove", params: []param{strArg("cpw", "s3cret")}, passwords: []string{"cpw"}},
-		FileUploadInfo{FileTransferKey: "s3cret", Port: 30033},
-		FileDownloadInfo{FileTransferKey: "s3cret", Port: 30033},
 		PrivilegeKey{Token: "s3cret"},
 		TempPassword{Password: "s3cret"},
 		APIKeyCreated{Key: "s3cret"},
-		QueryLoginCreated{Password: "s3cret"},
 		ServerCreated{Token: "s3cret"},
 		ServerSnapshot{Data: "s3cret", Salt: "pepper"},
 	}
@@ -38,12 +35,9 @@ func TestSecretsStayOutOfFormatting(t *testing.T) {
 // secret.
 func TestSecretsStayOutOfSlog(t *testing.T) {
 	values := []any{
-		FileUploadInfo{FileTransferKey: "s3cret", Port: 30033},
-		FileDownloadInfo{FileTransferKey: "s3cret", Port: 30033},
 		PrivilegeKey{Token: "s3cret", Description: "admin"},
 		TempPassword{Password: "s3cret", Description: "guest"},
 		APIKeyCreated{Key: "s3cret", APIKey: APIKey{Scope: APIKeyScopeRead}},
-		QueryLoginCreated{Password: "s3cret", QueryLogin: QueryLogin{Name: "bot"}},
 		ServerCreated{ID: 2, Token: "s3cret"},
 		ServerSnapshot{Version: 3, Data: "s3cret"},
 	}
@@ -65,12 +59,9 @@ func TestSecretsStayOutOfSlog(t *testing.T) {
 // secret, as documented on each type.
 func TestSecretsSurviveJSON(t *testing.T) {
 	values := []any{
-		FileUploadInfo{FileTransferKey: "s3cret"},
-		FileDownloadInfo{FileTransferKey: "s3cret"},
 		PrivilegeKey{Token: "s3cret"},
 		TempPassword{Password: "s3cret"},
 		APIKeyCreated{Key: "s3cret"},
-		QueryLoginCreated{Password: "s3cret"},
 		ServerCreated{Token: "s3cret"},
 		ServerSnapshot{Data: "s3cret"},
 	}

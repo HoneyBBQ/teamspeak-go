@@ -66,6 +66,8 @@ func (d customDialer) SupportsNotifications() bool { return true }
 
 func (d customDialer) String() string { return "custom transport" }
 
+func (d customDialer) remoteHost() string { return "" }
+
 func (d customDialer) credentials() *login { return nil }
 
 func (d customDialer) needsQuit() bool { return true }

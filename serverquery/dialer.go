@@ -38,4 +38,7 @@ type Dialer interface {
 	// open connects and starts the session, returning the transport the
 	// engine runs commands over.
 	open(ctx context.Context) (engine.Transport, error)
+	// remoteHost returns the peer host without port or IPv6 square brackets
+	// for TCP and SSH dialers, or "" for transports without a TCP peer host.
+	remoteHost() string
 }

@@ -3,6 +3,8 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"maps"
 	"strconv"
 	"strings"
@@ -53,8 +55,6 @@ func (c *Client) GetChannelDescription(ctx context.Context, cid teamspeak.Channe
 // event. The client's view takes what it holds of the answer, so this is also
 // the way to bring ServerView.Server up to date: an edit of a setting that
 // this carries is announced without the setting, so the view cannot follow it.
-//
-// Experimental: this may change in a minor release.
 func (c *Client) GetServerVariables(ctx context.Context) (teamspeak.Properties, error) {
 	rows, err := c.Send(ctx, newRequest("servergetvariables", nil))
 	if err != nil {
@@ -208,4 +208,56 @@ func (c *Client) ChannelID() teamspeak.ChannelID {
 	}
 
 	return 0
+}
+
+// QueryLoginCreated is the ServerQuery credential returned by
+// [Client.SetQueryLogin]: the login name requested and the newly generated
+// password.
+//
+// Password is a secret shown once: String, GoString and LogValue redact it so
+// the value can reach fmt and log/slog safely, while encoding/json keeps it.
+type QueryLoginCreated struct {
+	// Name is the login name passed to SetQueryLogin.
+	Name string
+	// Password is the generated password (client_login_password).
+	Password string
+}
+
+// String describes the login without its password.
+func (l QueryLoginCreated) String() string {
+	return fmt.Sprintf("{Name:%q Password:redacted}", l.Name)
+}
+
+// GoString is String, so %#v redacts too.
+func (l QueryLoginCreated) GoString() string { return l.String() }
+
+// LogValue describes the login to log/slog without its password.
+func (l QueryLoginCreated) LogValue() slog.Value {
+	return slog.GroupValue(
+		slog.String("name", l.Name),
+		slog.String("password", "redacted"),
+	)
+}
+
+// SetQueryLogin renames this client's own ServerQuery login and returns it
+// with a newly generated password, replacing the old one (clientsetserverquerylogin).
+//
+// Needs b_client_create_modify_serverquery_login. Voice protocol only:
+// ServerQuery connections are not virtual-server client entities and refuse
+// this command with 512.
+func (c *Client) SetQueryLogin(ctx context.Context, name string) (QueryLoginCreated, error) {
+	rows, err := c.Send(ctx, newRequest("clientsetserverquerylogin", [][2]string{
+		{"client_login_name", name},
+	}))
+	if err != nil {
+		return QueryLoginCreated{}, err
+	}
+	if len(rows) == 0 || rows[0]["client_login_password"] == "" {
+		return QueryLoginCreated{}, fmt.Errorf("%w: clientsetserverquerylogin", teamspeak.ErrNoData)
+	}
+
+	return QueryLoginCreated{
+		Name:     name,
+		Password: rows[0]["client_login_password"],
+	}, nil
 }

@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 
@@ -19,8 +22,6 @@ import (
 
 // ViewStatus says how far a ServerView is from describing a live connection.
 // Later versions may add states; a switch over them should have a default case.
-//
-// Experimental: this may change in a minor release.
 type ViewStatus int
 
 const (
@@ -57,8 +58,6 @@ func (s ViewStatus) String() string {
 // ViewReadyEvent is emitted when the view turns live: the server has sent the
 // channel list and the clients of the client's own channel. It is emitted again
 // after every reconnection.
-//
-// Experimental: this may change in a minor release.
 type ViewReadyEvent struct {
 	// Revision is the view's Revision at the moment it turned live.
 	Revision uint64
@@ -70,8 +69,6 @@ type ViewReadyEvent struct {
 // The event is queued as the server finishes the channel list, and delivered
 // on the event goroutine: register the handler before Connect to be sure to
 // hear it, or use WaitView.
-//
-// Experimental: this may change in a minor release.
 //
 // A panic in handler is recovered and logged at Error with the event type;
 // the other handlers and later events are still delivered.
@@ -88,8 +85,6 @@ func (c *Client) OnViewReady(handler func(ViewReadyEvent)) func() {
 // when nothing changed since the last ViewReadyEvent or ViewChangedEvent. It
 // is emitted once more when the view goes stale. It is also how a program
 // learns that the group lists have arrived after ViewReadyEvent.
-//
-// Experimental: this may change in a minor release.
 type ViewChangedEvent struct {
 	// Revision is the view's Revision at the moment of delivery. It can be
 	// ahead of the event that caused it: a later notification may have changed
@@ -104,8 +99,6 @@ type ViewChangedEvent struct {
 // notifications arrived, and a handler that is slow holds back the events
 // behind it. Changes that arrive while one runs are announced by one event
 // after the last of them, with the latest revision.
-//
-// Experimental: this may change in a minor release.
 //
 // A panic in handler is recovered and logged at Error with the event type;
 // the other handlers and later events are still delivered.
@@ -539,8 +532,6 @@ func (c *Client) forgetChannelClients(h *transport.PacketHandler, channel teamsp
 // the connection ends first, or was already over, wrapping ErrNotConnected and
 // the cause, and ctx's error when ctx ends first. Called before Connect it
 // waits for the connection that Connect makes.
-//
-// Experimental: this may change in a minor release.
 func (c *Client) WaitView(ctx context.Context) error {
 	c.mu.Lock()
 	ends := c.view.ends
@@ -580,6 +571,188 @@ func (c *Client) WaitView(ctx context.Context) error {
 	}
 }
 
+// ViewServer holds the virtual server settings tracked by a [ServerView].
+//
+// Fields that the server reports when they change (such as Name, IconID and
+// BannerImageURL) stay current through ServerEditedEvent; other settings (such
+// as WelcomeMessage, MaxClients and ReservedSlots) reflect initserver and the
+// most recent [Client.GetServerVariables].
+//
+// Pointer fields are nil when the server has not reported the setting (or sent
+// a value that could not be parsed); string fields are "" and ID/icon fields
+// are 0. Raw always holds the complete virtualserver_* map as last received.
+type ViewServer struct {
+	_ [0]func()
+
+	// BannerMode is how the host banner image is fitted (virtualserver_hostbanner_mode).
+	BannerMode *teamspeak.BannerMode
+	// BannerInterval is the refresh interval for the host banner image
+	// (virtualserver_hostbanner_gfx_interval, in seconds).
+	BannerInterval *time.Duration
+	// MaxClients is the server's client limit (virtualserver_maxclients).
+	MaxClients *int32
+	// ReservedSlots is the number of reserved slots (virtualserver_reserved_slots).
+	ReservedSlots *int32
+	// CodecEncryptionMode is the server's voice encryption policy
+	// (virtualserver_codec_encryption_mode).
+	CodecEncryptionMode *teamspeak.CodecEncryptionMode
+	// HostMessageMode is how HostMessage is shown (virtualserver_hostmessage_mode).
+	HostMessageMode *teamspeak.HostMessageMode
+	// Raw holds every virtualserver_* property kept by the view, by wire name.
+	Raw teamspeak.Properties
+	// Name is the virtual server's name (virtualserver_name).
+	Name string
+	// PhoneticName is the virtual server's phonetic name (virtualserver_name_phonetic).
+	PhoneticName string
+	// BannerURL is the URL opened when the host banner is clicked (virtualserver_hostbanner_url).
+	BannerURL string
+	// BannerImageURL is the host banner image URL (virtualserver_hostbanner_gfx_url),
+	// with surrounding whitespace trimmed.
+	BannerImageURL string
+	// WelcomeMessage is the server's welcome message (virtualserver_welcomemessage).
+	WelcomeMessage string
+	// HostMessage is the server's host message (virtualserver_hostmessage).
+	HostMessage string
+	// HostButtonTooltip is the host button's tooltip text (virtualserver_hostbutton_tooltip).
+	HostButtonTooltip string
+	// HostButtonURL is the URL opened when the host button is clicked (virtualserver_hostbutton_url).
+	HostButtonURL string
+	// HostButtonImageURL is the host button's icon URL (virtualserver_hostbutton_gfx_url),
+	// with surrounding whitespace trimmed.
+	HostButtonImageURL string
+	// DefaultServerGroup is the default server group id (virtualserver_default_server_group).
+	DefaultServerGroup teamspeak.ServerGroupID
+	// DefaultChannelGroup is the default channel group id (virtualserver_default_channel_group).
+	DefaultChannelGroup teamspeak.ChannelGroupID
+	// DefaultChannelAdminGroup is the default channel admin group id
+	// (virtualserver_default_channel_admin_group).
+	DefaultChannelAdminGroup teamspeak.ChannelGroupID
+	// IconID is the server's icon CRC32 (virtualserver_icon_id), or 0 for none.
+	IconID teamspeak.IconID
+}
+
+// Clone returns an independent copy of s, with its Raw map and pointer fields
+// copied so mutating the copy cannot affect s.
+func (s ViewServer) Clone() ViewServer {
+	s.BannerMode = cloneViewPtr(s.BannerMode)
+	s.BannerInterval = cloneViewPtr(s.BannerInterval)
+	s.MaxClients = cloneViewPtr(s.MaxClients)
+	s.ReservedSlots = cloneViewPtr(s.ReservedSlots)
+	s.CodecEncryptionMode = cloneViewPtr(s.CodecEncryptionMode)
+	s.HostMessageMode = cloneViewPtr(s.HostMessageMode)
+	s.Raw = maps.Clone(s.Raw)
+
+	return s
+}
+
+func cloneViewPtr[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	v := *p
+
+	return &v
+}
+
+func buildViewServer(raw teamspeak.Properties) ViewServer {
+	cloned := maps.Clone(raw)
+
+	return ViewServer{
+		BannerMode:               parseViewBannerMode(cloned, "virtualserver_hostbanner_mode"),
+		BannerInterval:           parseViewDurationSeconds(cloned, "virtualserver_hostbanner_gfx_interval"),
+		MaxClients:               parseViewInt32(cloned, "virtualserver_maxclients"),
+		ReservedSlots:            parseViewInt32(cloned, "virtualserver_reserved_slots"),
+		CodecEncryptionMode:      parseViewCodecEncryptionMode(cloned, "virtualserver_codec_encryption_mode"),
+		HostMessageMode:          parseViewHostMessageMode(cloned, "virtualserver_hostmessage_mode"),
+		Raw:                      cloned,
+		Name:                     cloned["virtualserver_name"],
+		PhoneticName:             cloned["virtualserver_name_phonetic"],
+		BannerURL:                cloned["virtualserver_hostbanner_url"],
+		BannerImageURL:           strings.TrimSpace(cloned["virtualserver_hostbanner_gfx_url"]),
+		WelcomeMessage:           cloned["virtualserver_welcomemessage"],
+		HostMessage:              cloned["virtualserver_hostmessage"],
+		HostButtonTooltip:        cloned["virtualserver_hostbutton_tooltip"],
+		HostButtonURL:            cloned["virtualserver_hostbutton_url"],
+		HostButtonImageURL:       strings.TrimSpace(cloned["virtualserver_hostbutton_gfx_url"]),
+		DefaultServerGroup:  teamspeak.ServerGroupID(parseViewUint64(cloned["virtualserver_default_server_group"])),
+		DefaultChannelGroup: teamspeak.ChannelGroupID(parseViewUint64(cloned["virtualserver_default_channel_group"])),
+		DefaultChannelAdminGroup: teamspeak.ChannelGroupID(
+			parseViewUint64(cloned["virtualserver_default_channel_admin_group"]),
+		),
+		IconID:                   wire.ParseIconID[teamspeak.IconID](cloned["virtualserver_icon_id"]),
+	}
+}
+
+func parseViewInt32(raw teamspeak.Properties, key string) *int32 {
+	s, ok := raw[key]
+	if !ok || s == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(s, 10, 32)
+	if err != nil {
+		return nil
+	}
+	v := int32(n)
+
+	return &v
+}
+
+func parseViewDurationSeconds(raw teamspeak.Properties, key string) *time.Duration {
+	s, ok := raw[key]
+	if !ok || s == "" {
+		return nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 || n > math.MaxInt64/int64(time.Second) {
+		return nil
+	}
+	d := time.Duration(n) * time.Second
+
+	return &d
+}
+
+func parseViewBannerMode(raw teamspeak.Properties, key string) *teamspeak.BannerMode {
+	n := parseViewInt32(raw, key)
+	if n == nil {
+		return nil
+	}
+	mode := teamspeak.BannerMode(*n)
+
+	return &mode
+}
+
+func parseViewCodecEncryptionMode(raw teamspeak.Properties, key string) *teamspeak.CodecEncryptionMode {
+	n := parseViewInt32(raw, key)
+	if n == nil {
+		return nil
+	}
+	mode := teamspeak.CodecEncryptionMode(*n)
+
+	return &mode
+}
+
+func parseViewHostMessageMode(raw teamspeak.Properties, key string) *teamspeak.HostMessageMode {
+	n := parseViewInt32(raw, key)
+	if n == nil {
+		return nil
+	}
+	mode := teamspeak.HostMessageMode(*n)
+
+	return &mode
+}
+
+func parseViewUint64(s string) uint64 {
+	if s == "" {
+		return 0
+	}
+	n, err := strconv.ParseUint(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+
+	return n
+}
+
 // ServerView is what a voice client knows of the server it is connected to: the
 // channel tree in the order the server shows it, the clients it has been told
 // about and where they are, and itself. Read it with Client.View.
@@ -615,28 +788,22 @@ func (c *Client) WaitView(ctx context.Context) error {
 //     GroupsLoaded says they have arrived. A client's ServerGroups can name a
 //     group not in them for a moment; see ServerView.ServerGroup.
 //   - Server is exact for the settings the server announces when they change,
-//     such as the name, and as of the last Client.GetServerVariables for the
-//     others, such as the welcome message and the client limit: the server
-//     announces an edit of those without naming them. The view merges every
-//     answer to GetServerVariables, whoever asked, and keeps none of the
-//     counters and statistics in it, such as the clients online and the
-//     uptime, which nothing keeps current; GetServerInfo has them.
+//     such as Name, IconID and BannerImageURL, and as of the last
+//     Client.GetServerVariables for the others, such as WelcomeMessage and
+//     MaxClients: the server announces an edit of those without naming them.
+//     The view merges every answer to GetServerVariables, whoever asked, and
+//     keeps none of the counters and statistics in it, such as the clients
+//     online and the uptime, which nothing keeps current; GetServerInfo has
+//     them.
 //
 // The view shares its clients with the record of the clients that
 // TextMessageEvent.InvokerGroups reads, so the two never disagree. A change is
 // made to the view when the notification is handled, before the event is
 // queued, so a handler sees a view at least as new as its event: if two
 // notifications arrive together, the first handler already sees both.
-//
-// Experimental: this may change in a minor release.
 type ServerView struct {
 	// Self is the client's own record, nil until the server has sent it.
 	Self *teamspeak.ClientEntry
-	// Server holds the settings of the virtual server that the view keeps, by
-	// their wire names, such as "virtualserver_name"; Client.GetServerInfo
-	// returns the same names and values. See ServerView for how far to trust
-	// them.
-	Server teamspeak.Properties
 	// byChannel lists the clients of each channel, by id.
 	byChannel map[teamspeak.ChannelID][]teamspeak.ClientEntry
 	tree      teamspeak.ChannelTree
@@ -648,6 +815,10 @@ type ServerView struct {
 	// ChannelGroups are the channel groups the server has described to the
 	// client, in ascending id.
 	ChannelGroups []teamspeak.ChannelGroup
+	// Server holds the virtual server's settings kept by the view, as typed
+	// fields plus Raw wire properties. See [ViewServer] and [ServerView] for
+	// how far each setting can be trusted.
+	Server ViewServer
 	// Revision increases by one for every change to the view, to a client's
 	// record as much as to the tree, so a program can tell whether anything
 	// changed since it last looked. It goes on from one connection to the next.
@@ -666,8 +837,6 @@ type ServerView struct {
 // ClientEntry.Clone are, taken at one moment. It costs a pass over the known
 // clients, so read it when it is needed, not for every frame; the view is
 // empty until Connect.
-//
-// Experimental: this may change in a minor release.
 func (c *Client) View() ServerView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -681,7 +850,7 @@ func (c *Client) View() ServerView {
 		byChannel:     make(map[teamspeak.ChannelID][]teamspeak.ClientEntry),
 		ServerGroups:  slices.Clone(c.view.serverGroups),
 		ChannelGroups: slices.Clone(c.view.channelGroups),
-		Server:        maps.Clone(c.view.server),
+		Server:        buildViewServer(c.view.server),
 		GroupsLoaded:  c.view.groupsLoaded,
 	}
 	for _, info := range c.clients {
@@ -763,27 +932,6 @@ func (v ServerView) Client(id teamspeak.ClientID) (teamspeak.ClientEntry, bool) 
 // in the channel only if the client is subscribed to it.
 func (v ServerView) ClientsIn(id teamspeak.ChannelID) []teamspeak.ClientEntry {
 	return cloneEntries(v.byChannel[id])
-}
-
-// ServerName returns the virtual server's name (virtualserver_name) as Server
-// holds it now, which follows the server's edits; "" before the server has said.
-func (v ServerView) ServerName() string {
-	return v.Server["virtualserver_name"]
-}
-
-// ServerIconID returns the server's icon (virtualserver_icon_id) as Server
-// holds it now, or 0 for none. The server sends the icon's CRC32, sometimes as
-// a negative 32-bit number; this is the unsigned value, which names the icon
-// file.
-func (v ServerView) ServerIconID() teamspeak.IconID {
-	return wire.ParseIconID[teamspeak.IconID](v.Server["virtualserver_icon_id"])
-}
-
-// ServerBannerImageURL returns the host banner image's URL
-// (virtualserver_hostbanner_gfx_url) as Server holds it now, or "" when none is
-// set.
-func (v ServerView) ServerBannerImageURL() string {
-	return strings.TrimSpace(v.Server["virtualserver_hostbanner_gfx_url"])
 }
 
 // ServerGroup returns the server group, or false when the view does not hold

@@ -24,14 +24,15 @@
 // recovered and logged at Error with the event type; the other handlers and
 // later events are still delivered.
 //
-// # S3 file transfer
+// # File transfers
 //
-// A TeamSpeak 6 server that names s3 among its extensions keeps channel files
-// in an S3-compatible storage. [Client.UploadS3File] and [Client.DownloadS3File]
-// sign a transfer over the voice connection and move the bytes with a plain
-// HTTPS request to the storage; [Client.ListS3Files] and [Client.DeleteS3File]
-// list and delete. Against any other server they return [*S3UnsupportedError]
-// before sending anything.
+// File transfers live in their own packages and bind to a voice client with
+// New:
+//
+//   - [file/classic] handles classic TCP file transfer (port 30033), avatars
+//     and icons on TeamSpeak 3 and TeamSpeak 6 servers.
+//   - [file/s3] (experimental) handles TeamSpeak 6 S3 file transfer over
+//     presigned HTTPS URLs when the server advertises the s3 extension.
 //
 // # Documentation
 //
@@ -39,6 +40,8 @@
 // file transfers and identities; [configuration] the options, reconnection, the
 // client version and tracing; and [design] the conventions the module keeps.
 //
+// [file/classic]: https://pkg.go.dev/github.com/honeybbq/teamspeak-go/file/classic
+// [file/s3]: https://pkg.go.dev/github.com/honeybbq/teamspeak-go/file/s3
 // [guide]: https://github.com/honeybbq/teamspeak-go/blob/main/docs/guide.md
 // [configuration]: https://github.com/honeybbq/teamspeak-go/blob/main/docs/configuration.md
 // [design]: https://github.com/honeybbq/teamspeak-go/blob/main/docs/design.md

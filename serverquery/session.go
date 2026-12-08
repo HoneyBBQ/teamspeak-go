@@ -114,6 +114,25 @@ func (c *Client) ServerVersion() string {
 	return c.version
 }
 
+// RemoteHost returns the peer host of the active TCP or SSH ServerQuery
+// connection (without port or IPv6 square brackets), or "" when the client is
+// not connected or uses WebQuery or a custom transport.
+//
+// Classic file transfers (package file/classic) read RemoteHost to dial the
+// peer's file transfer port.
+//
+// Experimental: this package may change in a minor release.
+func (c *Client) RemoteHost() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.status != teamspeak.StatusConnected {
+		return ""
+	}
+
+	return c.dialer.remoteHost()
+}
+
 // String describes the client by its transport and status. It never includes
 // a password or an api key: the dialer's own String omits both.
 //

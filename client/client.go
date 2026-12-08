@@ -168,6 +168,9 @@ type Client struct {
 	// evtChain is the event middleware wrapped around dispatchEvent.
 	evtChain func(Event)
 	addr     string
+	// remoteHost is the resolved bare host of the active connection (without
+	// port or IPv6 square brackets), cleared when disconnected.
+	remoteHost string
 	// nickname is what the server reports for this client now. It differs from
 	// requestedNickname when the server renamed the client, because the
 	// requested one was taken or an admin edited it.
@@ -606,6 +609,7 @@ func (c *Client) disconnect(ctx context.Context, message string) error {
 		return nil
 	}
 	c.status = StatusDisconnected
+	c.remoteHost = ""
 	c.abortLinesLocked()
 	c.endViewLocked(nil)
 	report := c.endAttemptLocked(errDisconnectedDuringHandshake)
@@ -981,6 +985,7 @@ func (c *Client) resetForConnectLocked() string {
 	c.clients = make(map[teamspeak.ClientID]teamspeak.ClientEntry)
 	c.resetViewLocked()
 	c.clid = 0
+	c.remoteHost = ""
 	// Reset to the TS3 default; initserver sets it from the server's version.
 	c.uidAlgorithm = identity.UIDSHA1
 
@@ -1093,6 +1098,7 @@ func (c *Client) failConnectionLocked(err error) {
 		return
 	}
 	c.status = StatusDisconnected
+	c.remoteHost = ""
 	c.endViewLocked(err)
 	handler := c.handler
 	c.emitDisconnectedLocked(err, c.failedAttemptVerdictLocked(err))
@@ -1146,6 +1152,7 @@ func (c *Client) handleConnectionClosed(h *transport.PacketHandler, err error) {
 		return
 	}
 	c.status = StatusDisconnected
+	c.remoteHost = ""
 	if err == nil {
 		err = errConnectionClosed
 	}

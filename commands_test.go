@@ -135,7 +135,6 @@ func TestSharedNames(_ *testing.T) {
 	_ = ServerGroupMember{DatabaseID: 1}
 	_ = ServerVersion{}
 	_ = PrivilegeKey{Created: zero}
-	_ = FileEntry{Modified: zero}
 	_ = Channel{UID: ChannelUID("")}
 	_ = WhoAmI{ServerUID: ""}
 	_ = PrivilegeKeyServerGroup

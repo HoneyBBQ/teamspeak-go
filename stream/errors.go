@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
-	"github.com/honeybbq/teamspeak-go/client"
 )
 
 var (
@@ -51,7 +50,7 @@ type UnsupportedError struct {
 	// client has connected.
 	Version string
 	// Family is the server generation the client found.
-	Family client.ServerFamily
+	Family teamspeak.ServerFamily
 	// Extensions are the extensions the server named, STREAM_P2P not among
 	// them.
 	Extensions []string
@@ -62,7 +61,7 @@ type UnsupportedError struct {
 // Experimental: TeamSpeak does not document the stream protocol; this may change in a minor release.
 func (e *UnsupportedError) Error() string {
 	what := "an unknown server"
-	if e.Family != client.ServerFamilyUnknown {
+	if e.Family != teamspeak.ServerFamilyUnknown {
 		what = e.Family.String()
 	}
 	if e.Version != "" {

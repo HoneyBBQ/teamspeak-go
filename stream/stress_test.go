@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 // TestStress_PublishFloodAndClose runs many Publish calls that are cancelled or
@@ -32,7 +31,7 @@ func TestStress_PublishFloodAndClose(t *testing.T) {
 			id := "s" + strconv.FormatInt(issued.Add(1), 10)
 			row := announcement(id, 1)
 			if rand.IntN(2) == 0 {
-				h.notify(notify.StreamStarted, row)
+				h.notify(NotifyStreamStarted, row)
 			}
 
 			return []map[string]string{row}, nil, true
@@ -60,11 +59,11 @@ func TestStress_PublishFloodAndClose(t *testing.T) {
 					id := "s" + strconv.Itoa(1+rand.IntN(100))
 					switch rand.IntN(5) {
 					case 0:
-						h.notify(notify.StreamStopped, map[string]string{"id": id})
+						h.notify(NotifyStreamStopped, map[string]string{"id": id})
 					case 1:
-						h.notify(notify.JoinStreamRequest, map[string]string{"id": id, "clid": strconv.Itoa(2 + i%5)})
+						h.notify(NotifyJoinStreamRequest, map[string]string{"id": id, "clid": strconv.Itoa(2 + i%5)})
 					case 2:
-						h.notify(notify.StreamInfo, map[string]string{"id": id, "clid": "1", "viewer": strconv.Itoa(i)})
+						h.notify(NotifyStreamInfo, map[string]string{"id": id, "clid": "1", "viewer": strconv.Itoa(i)})
 					case 3:
 						h.enter(2, new(rand.IntN(2) == 0))
 					default:

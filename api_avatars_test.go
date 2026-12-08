@@ -40,8 +40,8 @@ func TestIconIDOf(t *testing.T) {
 	if got := IconIDOf(data); uint32(got) != crc32.ChecksumIEEE(data) {
 		t.Errorf("IconIDOf = %d", got)
 	}
-	if got := IconFileName(3009859579); got != "/icon_3009859579" {
-		t.Errorf("IconFileName = %q", got)
+	if got := IconFileName(3009859579); got != "icon_3009859579" {
+		t.Errorf("IconFileName = %q, want %q", got, "icon_3009859579")
 	}
 }
 
@@ -65,8 +65,6 @@ func TestIconSettersSendTheSignedPermissionValue(t *testing.T) {
 			"serveredit virtualserver_icon_id=3009859579"},
 		"server cleared": {func(c *Commands) error { return c.SetServerIcon(t.Context(), 0) },
 			"serveredit virtualserver_icon_id=0"},
-		"remove icon": {func(c *Commands) error { return c.RemoveIcon(t.Context(), 5) },
-			`ftdeletefile cid=0 cpw= name=\/icon_5`},
 	}
 	for name, tc := range cases {
 		if got := encoded(t, tc.run); got != tc.want {

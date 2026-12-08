@@ -163,10 +163,6 @@ const (
 	// FileTransferList is notifyfiletransferlist: reply to ftlist: one row per
 	// running file transfer.
 	FileTransferList = "notifyfiletransferlist"
-	// JoinStreamRequest is notifyjoinstreamrequest: a client asks to watch this
-	// client's stream, or, with is_remove=1, stops watching it. Sent to the
-	// stream's owner only. TeamSpeak 6 only.
-	JoinStreamRequest = "notifyjoinstreamrequest"
 	// Message is notifymessage: reply to messageget: an offline message with its
 	// subject and body.
 	Message = "notifymessage"
@@ -189,31 +185,6 @@ const (
 	// PluginCmd is notifyplugincmd: a plugin command another client sent with
 	// plugincmd, to this client's channel or to it directly.
 	PluginCmd = "notifyplugincmd"
-	// PresignedURLs is notify_presigned_urls: reply to s3ft_getpresignedurl: one
-	// row per presigned URL, with the key it is for. The URL is a credential for
-	// the file until it expires. TeamSpeak 6 only.
-	PresignedURLs = "notify_presigned_urls"
-	// RespondJoinStreamRequest is notifyrespondjoinstreamrequest: the stream
-	// owner's answer to this client's join request: decision 1 with the SDP offer,
-	// or 0. TeamSpeak 6 only.
-	RespondJoinStreamRequest = "notifyrespondjoinstreamrequest"
-	// S3FTDelete is notify_s3ft_delete: reply to s3ft_deletefile and
-	// s3ft_deletefiles: success is 1 when the server deleted the file from its
-	// storage, 0 when it could not. TeamSpeak 6 only.
-	S3FTDelete = "notify_s3ft_delete"
-	// S3FTFileList is notify_s3ft_file_list: reply to s3ft_list_files: the
-	// channel's files, as base64 JSON in b64_json, empty when there are none.
-	// TeamSpeak 6 only.
-	S3FTFileList = "notify_s3ft_file_list"
-	// S3FTRename is notify_s3ft_rename: reply to s3ft_renamefile and
-	// s3ft_renamefiles: success is 1 when the server renamed the file, for a
-	// batch the batch's last one, and 0 when it did not. TeamSpeak 6 only.
-	S3FTRename = "notify_s3ft_rename"
-	// S3FTUploadDone is notify_s3ft_upload_done: reply to
-	// s3ft_upload_done_notification: success is 1 when the server read the
-	// channel's file list from its storage again, 0 when it could not. TeamSpeak
-	// 6 only.
-	S3FTUploadDone = "notify_s3ft_upload_done"
 	// ServerConnectionInfo is notifyserverconnectioninfo: reply to
 	// serverrequestconnectioninfo: the virtual server's traffic and bandwidth
 	// statistics.
@@ -258,28 +229,6 @@ const (
 	// failed: it carries the status code and message for the transfer's
 	// client-side id.
 	StatusFileTransfer = "notifystatusfiletransfer"
-	// StreamClientJoined is notifystreamclientjoined: the stream owner accepted a
-	// viewer. Sent to the owner, the stream's other participants and the idle
-	// clients of the owner's channel. TeamSpeak 6 only.
-	StreamClientJoined = "notifystreamclientjoined"
-	// StreamClientLeft is notifystreamclientleft: a viewer left a stream, or its
-	// connection ended. Sent to the owner and the accepted viewers, the one that
-	// left included. TeamSpeak 6 only.
-	StreamClientLeft = "notifystreamclientleft"
-	// StreamInfo is notifystreaminfo: reply to requeststreaminfo: one per stream
-	// the client runs, or one without an id when it runs none. TeamSpeak 6 only.
-	StreamInfo = "notifystreaminfo"
-	// StreamSignaling is notifystreamsignaling: a signalling message from the other
-	// end of a stream, a JSON string. TeamSpeak 6 only.
-	StreamSignaling = "notifystreamsignaling"
-	// StreamStarted is notifystreamstarted: a client started a stream; sent to the
-	// clients of its channel, itself included. It echoes the return_code of the
-	// setupstream that started it. TeamSpeak 6 only.
-	StreamStarted = "notifystreamstarted"
-	// StreamStopped is notifystreamstopped: a stream ended, with a numeric reason.
-	// Sent to the clients of the owner's channel and the stream's participants, not
-	// to the client that stopped it. TeamSpeak 6 only.
-	StreamStopped = "notifystreamstopped"
 	// TextMessage is notifytextmessage: a text message arrived, to this client,
 	// its channel or the whole server, with who sent it.
 	TextMessage = "notifytextmessage"

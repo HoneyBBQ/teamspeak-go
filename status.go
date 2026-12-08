@@ -71,8 +71,7 @@ const (
 	// ServerExtensionStreamP2P is peer to peer streams (screen share), which
 	// the stream package needs.
 	ServerExtensionStreamP2P = "STREAM_P2P"
-	// ServerExtensionS3 is S3 file transfer, which the voice client's
-	// UploadS3File and the other S3 methods need.
+	// ServerExtensionS3 is S3 file transfer, which the file/s3 package needs.
 	ServerExtensionS3 = "s3"
 )
 

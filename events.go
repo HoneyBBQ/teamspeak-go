@@ -192,8 +192,6 @@ type ClientLeaveEvent struct {
 	// copy of the handler's own. It is nil when the client had not been
 	// announced to this one, and always on the ServerQuery client, which keeps
 	// no record of clients.
-	//
-	// Experimental: this may change in a minor release.
 	Previous *ClientEntry
 	// FromChannelID is the channel the client was in (cfid), nil when the server
 	// sends none. Both TeamSpeak 3.13.8 and 6.0.0-beta13.1 send it.
@@ -420,8 +418,6 @@ type ChannelDeletedEvent struct {
 	// the ServerQuery client, which has no view. A channel deleted with its
 	// subchannels gives one event for each, the subchannels first, each with
 	// its own record.
-	//
-	// Experimental: this may change in a minor release.
 	Previous *Channel
 	// InvokerName is who deleted the channel (invokername); "Server" when the
 	// server did, as it does for a temporary channel that has emptied.

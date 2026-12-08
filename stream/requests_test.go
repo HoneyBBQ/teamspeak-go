@@ -10,19 +10,18 @@ import (
 	"time"
 
 	"github.com/honeybbq/teamspeak-go/errcode"
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 const sdp = "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\nm=video 9 UDP/TLS/RTP/SAVPF 96\r\n"
 
 // ask is client clid asking to watch p.
 func (e *env) ask(p *Published, clid int, msg string) {
-	e.h.notify(notify.JoinStreamRequest, map[string]string{"id": string(p.ID()), "clid": strconv.Itoa(clid), "msg": msg})
+	e.h.notify(NotifyJoinStreamRequest, map[string]string{"id": string(p.ID()), "clid": strconv.Itoa(clid), "msg": msg})
 }
 
 // withdraw is client clid taking its request back.
 func (e *env) withdraw(p *Published, clid int) {
-	e.h.notify(notify.JoinStreamRequest,
+	e.h.notify(NotifyJoinStreamRequest,
 		map[string]string{"id": string(p.ID()), "clid": strconv.Itoa(clid), "is_remove": "1"})
 }
 
@@ -452,8 +451,8 @@ func TestJoinRequests_IgnoresARequestForAStreamItDoesNotPublish(t *testing.T) {
 	run(t, func(t *testing.T, e *env) {
 		p := e.publish(PublishOptions{Name: "x"})
 		reqs := requests(p)
-		e.h.notify(notify.JoinStreamRequest, map[string]string{"id": "other", "clid": "9"})
-		e.h.notify(notify.JoinStreamRequest, map[string]string{"id": string(p.ID()), "clid": "0"})
+		e.h.notify(NotifyJoinStreamRequest, map[string]string{"id": "other", "clid": "9"})
+		e.h.notify(NotifyJoinStreamRequest, map[string]string{"id": string(p.ID()), "clid": "0"})
 		e.settle()
 		if reqs.len() != 0 {
 			t.Errorf("requests = %d", reqs.len())
@@ -513,7 +512,7 @@ func TestJoinRequestClosing_EmitsWithdrawnWhenTheViewerTakesTheRequestBackOrLeav
 		"takes it back": func(e *env, p *Published) { e.withdraw(p, 9) },
 		"leaves view":   func(e *env, _ *Published) { e.h.leave(9) },
 		"leaves stream": func(e *env, p *Published) {
-			e.h.notify(notify.StreamClientLeft, map[string]string{"id": string(p.ID()), "clid": "9"})
+			e.h.notify(NotifyStreamClientLeft, map[string]string{"id": string(p.ID()), "clid": "9"})
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -532,7 +531,7 @@ func TestJoinRequestClosing_EmitsWithdrawnWhenTheViewerTakesTheRequestBackOrLeav
 func TestJoinRequestClosing_EmitsEndedWhenTheStreamStopsIsStoppedHereOrIsClosed(t *testing.T) {
 	for name, act := range map[string]func(e *env, p *Published){
 		"server stop": func(e *env, p *Published) {
-			e.h.notify(notify.StreamStopped, map[string]string{"id": string(p.ID())})
+			e.h.notify(NotifyStreamStopped, map[string]string{"id": string(p.ID())})
 		},
 		"stop here":  func(e *env, p *Published) { _ = p.Stop(e.t.Context(), StopOptions{}) },
 		"close":      func(e *env, _ *Published) { _ = e.s.Close(e.t.Context()) },
@@ -560,7 +559,7 @@ func TestJoinRequestClosing_EmitsOnce(t *testing.T) {
 		p, _, closed := closingSetup(e)
 		e.withdraw(p, 9)
 		e.withdraw(p, 9)
-		e.h.notify(notify.StreamStopped, map[string]string{"id": string(p.ID())})
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": string(p.ID())})
 		e.settle()
 		if closed.len() != 1 {
 			t.Errorf("closed = %v", closed.all())
@@ -589,7 +588,7 @@ func TestJoinRequestClosing_EmitsNothingForARequestThatIsAcceptedOrDeniedThenThe
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.h.notify(notify.StreamStopped, map[string]string{"id": string(p.ID())})
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": string(p.ID())})
 		e.settle()
 		if closed.len() != 0 {
 			t.Errorf("closed = %v", closed.all())
@@ -797,9 +796,9 @@ func TestViewerPeer_DeliversAnAnswerAndCandidatesAndSendsCandidatesAndOffers(t *
 		var cands collector[IceCandidate]
 		peer.OnAnswer(answers.add)
 		peer.OnCandidate(cands.add)
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"answer","args":{"answer":"v=0"}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"answer","args":{"answer":"v=0"}}`))
 		const candidate = `{"cmd":"iceCandidate","args":{"sdp":"candidate:1","mid":"0","mLine":0}}`
-		e.h.notify(notify.StreamSignaling, relay(p, 9, candidate))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, candidate))
 		e.settle()
 		if got := answers.all(); len(got) != 1 || got[0] != "v=0" {
 			t.Errorf("answers = %v", got)
@@ -825,10 +824,10 @@ func TestViewerPeer_KeepsWhatArrivesBeforeAHandlerForTheFirstHandlerOfEachEvent(
 	run(t, func(t *testing.T, e *env) {
 		p := e.publish(PublishOptions{Name: "x"})
 		peer := acceptViewer(t, e, p)
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"answer","args":{"answer":"a1"}}`))
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"iceCandidate","args":{"sdp":"c1"}}`))
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"iceCandidate","args":{"sdp":"c2"}}`))
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"mute"}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"answer","args":{"answer":"a1"}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"iceCandidate","args":{"sdp":"c1"}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"iceCandidate","args":{"sdp":"c2"}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"mute"}`))
 		e.settle()
 		var answers, more collector[string]
 		var cands collector[IceCandidate]
@@ -850,8 +849,8 @@ func TestViewerPeer_HandsOverMessagesItHasNoNameForAndTextThatIsNoMessage(t *tes
 		peer := acceptViewer(t, e, p)
 		var raws collector[RawSignal]
 		peer.OnSignal(raws.add)
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"mute","args":{"on":true}}`))
-		e.h.notify(notify.StreamSignaling, relay(p, 9, "not json"))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"mute","args":{"on":true}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, "not json"))
 		e.settle()
 		got := raws.all()
 		if len(got) != 2 || got[0].Cmd != "mute" || string(got[0].Args) != `{"on":true}` {
@@ -907,7 +906,7 @@ func TestViewerPeer_ClosesWhenTheViewerLeavesHoweverItSaysSoOnce(t *testing.T) {
 	for name, act := range map[string]func(e *env, p *Published){
 		"leave request": func(e *env, p *Published) { e.withdraw(p, 9) },
 		"client left": func(e *env, p *Published) {
-			e.h.notify(notify.StreamClientLeft, map[string]string{"id": string(p.ID()), "clid": "9"})
+			e.h.notify(NotifyStreamClientLeft, map[string]string{"id": string(p.ID()), "clid": "9"})
 		},
 		"left view": func(e *env, _ *Published) { e.h.leave(9) },
 	} {
@@ -980,8 +979,8 @@ func TestViewerPeer_IgnoresWhatAClosedViewerStillSendsWithoutAnError(t *testing.
 		if err != nil {
 			t.Fatal(err)
 		}
-		e.h.notify(notify.StreamSignaling, relay(p, 9, `{"cmd":"iceCandidate","args":{"sdp":"late"}}`))
-		e.h.notify(notify.StreamSignaling, relay(p, 77, `{"cmd":"iceCandidate","args":{"sdp":"stranger"}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 9, `{"cmd":"iceCandidate","args":{"sdp":"late"}}`))
+		e.h.notify(NotifyStreamSignaling, relay(p, 77, `{"cmd":"iceCandidate","args":{"sdp":"stranger"}}`))
 		e.settle()
 		if got := errs.all(); len(got) != 1 || !strings.Contains(got[0].Error(), "client 77") {
 			t.Errorf("errors = %v", got)
@@ -1062,7 +1061,7 @@ func TestStoppingAStream_EndsOnTheServersWordWhoeverStoppedItWithTheReason(t *te
 		var closed collector[PeerClosedEvent]
 		p.OnEnded(ended.add)
 		peer.OnClosed(closed.add)
-		e.h.notify(notify.StreamStopped, map[string]string{"id": string(p.ID()), "clid": "1", "reason": "1"})
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": string(p.ID()), "clid": "1", "reason": "1"})
 		e.settle()
 		if got := ended.all(); len(got) != 1 || got[0] != (EndedEvent{Cause: EndCauseServer, Reason: 1}) {
 			t.Errorf("ended = %+v", got)
@@ -1076,7 +1075,7 @@ func TestStoppingAStream_EndsOnTheServersWordWhoeverStoppedItWithTheReason(t *te
 func TestStoppingAStream_KeepsTheEndedEventForAHandlerThatComesLate(t *testing.T) {
 	run(t, func(t *testing.T, e *env) {
 		p := e.publish(PublishOptions{Name: "x"})
-		e.h.notify(notify.StreamStopped, map[string]string{"id": string(p.ID())})
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": string(p.ID())})
 		e.settle()
 		var ended collector[EndedEvent]
 		p.OnEnded(ended.add)
@@ -1089,7 +1088,7 @@ func TestStoppingAStream_KeepsTheEndedEventForAHandlerThatComesLate(t *testing.T
 
 func TestEventsNobodyListensFor_KeepsErrorsForTheFirstHandlerAndThenDeliversThemLive(t *testing.T) {
 	run(t, func(t *testing.T, e *env) {
-		e.h.notify(notify.StreamSignaling, map[string]string{"id": "x", "clid": "3", "json": "{}"})
+		e.h.notify(NotifyStreamSignaling, map[string]string{"id": "x", "clid": "3", "json": "{}"})
 		e.settle()
 		var errs collector[error]
 		e.s.OnError(errs.add)
@@ -1097,7 +1096,7 @@ func TestEventsNobodyListensFor_KeepsErrorsForTheFirstHandlerAndThenDeliversThem
 		if errs.len() != 1 {
 			t.Fatalf("errors = %v", errs.all())
 		}
-		e.h.notify(notify.StreamSignaling, map[string]string{"id": "y", "clid": "4", "json": "{}"})
+		e.h.notify(NotifyStreamSignaling, map[string]string{"id": "y", "clid": "4", "json": "{}"})
 		e.settle()
 		if errs.len() != 2 {
 			t.Errorf("errors = %v", errs.all())
@@ -1112,7 +1111,7 @@ func TestEventsNobodyListensFor_DropsTheOldestPastTheBoundAndReportsAnOverflowin
 		var errs collector[error]
 		e.s.OnError(errs.add)
 		for i := range maxKept + 10 {
-			e.h.notify(notify.StreamSignaling, relay(p, 9, fmt.Sprintf(`{"cmd":"iceCandidate","args":{"sdp":"c%d"}}`, i)))
+			e.h.notify(NotifyStreamSignaling, relay(p, 9, fmt.Sprintf(`{"cmd":"iceCandidate","args":{"sdp":"c%d"}}`, i)))
 		}
 		e.settle()
 		if got := errs.len(); got != 1 || !strings.Contains(errs.all()[0].Error(), "dropping the oldest candidate") {
@@ -1132,8 +1131,8 @@ func TestEventsNobodyListensFor_DoesNotLetAPanickingHandlerStopTheOthers(t *test
 		var started collector[Info]
 		e.s.OnStarted(func(Info) { panic("boom") })
 		e.s.OnStarted(started.add)
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
-		e.h.notify(notify.StreamStarted, announcement("b", 5))
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamStarted, announcement("b", 5))
 		e.settle()
 		if started.len() != 2 {
 			t.Errorf("started = %d", started.len())
@@ -1145,11 +1144,11 @@ func TestEventsNobodyListensFor_StopsDeliveringToAHandlerThatWasRemoved(t *testi
 	run(t, func(t *testing.T, e *env) {
 		var started collector[Info]
 		off := e.s.OnStarted(started.add)
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
 		e.settle()
 		off()
 		off()
-		e.h.notify(notify.StreamStarted, announcement("b", 5))
+		e.h.notify(NotifyStreamStarted, announcement("b", 5))
 		e.settle()
 		if started.len() != 1 {
 			t.Errorf("started = %d", started.len())
@@ -1162,7 +1161,7 @@ func TestEventsNobodyListensFor_HandsEachHandlerItsOwnCopy(t *testing.T) {
 		var first, second collector[Info]
 		e.s.OnStarted(func(i Info) { *i.Bitrate = 0; first.add(i) })
 		e.s.OnStarted(second.add)
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
 		e.settle()
 		if got := second.all(); len(got) != 1 || *got[0].Bitrate != 58208 {
 			t.Errorf("second saw %+v", got)
@@ -1177,10 +1176,10 @@ func TestEventsNobodyListensFor_KeepsEventsAgainOnceTheLastHandlerIsRemoved(t *t
 	run(t, func(t *testing.T, e *env) {
 		var first, second collector[error]
 		off := e.s.OnError(first.add)
-		e.h.notify(notify.StreamSignaling, map[string]string{"id": "x", "clid": "3", "json": "{}"})
+		e.h.notify(NotifyStreamSignaling, map[string]string{"id": "x", "clid": "3", "json": "{}"})
 		e.settle()
 		off()
-		e.h.notify(notify.StreamSignaling, map[string]string{"id": "y", "clid": "4", "json": "{}"})
+		e.h.notify(NotifyStreamSignaling, map[string]string{"id": "y", "clid": "4", "json": "{}"})
 		e.settle()
 		e.s.OnError(second.add)
 		e.settle()

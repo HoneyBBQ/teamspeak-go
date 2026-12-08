@@ -55,12 +55,3 @@ type MessageID uint64
 
 // APIKeyID identifies an API key (id).
 type APIKeyID uint64
-
-// ClientFileTransferID is the id the client gives a file transfer it
-// negotiates (clientftfid). The server echoes it back, which is how the
-// answer is matched to the request.
-type ClientFileTransferID uint16
-
-// ServerFileTransferID is the id the server gives a file transfer
-// (serverftfid); StopFileTransfer takes it.
-type ServerFileTransferID uint16

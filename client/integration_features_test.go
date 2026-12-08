@@ -291,11 +291,11 @@ func TestIntegration_ServerCapabilities(t *testing.T) {
 	}
 	// Every virtual server has a name; the view holds it from initserver.
 	view := c.View()
-	if view.ServerName() == "" {
+	if view.Server.Name == "" {
 		t.Error("expected the virtual server's name from initserver")
 	}
 	t.Logf("server info: name=%q icon=%d banner=%q welcome=%q extensions=%q",
-		view.ServerName(), view.ServerIconID(), view.ServerBannerImageURL(), caps.WelcomeMessage, caps.Extensions)
+		view.Server.Name, view.Server.IconID, view.Server.BannerImageURL, caps.WelcomeMessage, caps.Extensions)
 	// TeamSpeak 3 names no extension; TeamSpeak 6 names FILETIME and peer to
 	// peer streams, and s3 only when started with S3 file transfer.
 	if caps.Family == client.ServerFamilyTS3 && len(caps.Extensions) != 0 {

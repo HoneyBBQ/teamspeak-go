@@ -44,11 +44,9 @@ var ErrTooManyWhisperTargets error
 var ErrVoiceFrameTooLarge error
 var ErrVoiceReceiverClosed error
 func DefaultShouldRetry(err error, _ int) bool
-func DownloadS3FileData(ctx context.Context, info *S3FileDownloadInfo, dest io.Writer, opts S3DownloadOptions) error
 func LookupTSDNS(ctx context.Context, server string, host string) ([]string, error)
 func New(id *identity.Identity, addr string, nickname string, options ...Option) (*Client, error)
 func NewResolver(options ResolverOptions) *Resolver
-func UploadS3FileData(ctx context.Context, info *S3FileUploadInfo, data io.Reader, opts S3TransferOptions) (S3UploadResult, error)
 func WhisperToAllClients(scope GroupWhisperScope) GroupWhisperTarget
 func WhisperToChannelCommanders(scope GroupWhisperScope) GroupWhisperTarget
 func WhisperToChannelGroup(scope GroupWhisperScope, id teamspeak.ChannelGroupID) GroupWhisperTarget
@@ -103,24 +101,22 @@ method (Client) AddClientsToServerGroup(ctx context.Context, serverGroupID teams
 method (Client) AddComplaint(ctx context.Context, targetDBID teamspeak.ClientDBID, message string) error
 method (Client) AddLog(ctx context.Context, level teamspeak.LogLevel, message string) error
 method (Client) AddPrivilegeKey(ctx context.Context, opts teamspeak.PrivilegeKeyOptions) (string, error)
-method (Client) AddQueryLogin(ctx context.Context, name string, opts teamspeak.QueryLoginOptions) (teamspeak.QueryLoginCreated, error)
 method (Client) AddServerGroupPermission(ctx context.Context, serverGroupID teamspeak.ServerGroupID, perm teamspeak.Permission, value int32, opts teamspeak.ServerGroupPermissionOptions) error
 method (Client) AddServerGroupPermissionByType(ctx context.Context, groups teamspeak.GroupAutoUpdateType, perm teamspeak.Permission, value int32, opts teamspeak.ServerGroupPermissionOptions) error
 method (Client) AddServerGroupPermissions(ctx context.Context, serverGroupID teamspeak.ServerGroupID, perms []teamspeak.PermissionEntry, opts teamspeak.PermissionBatchOptions) error
 method (Client) AddServerGroupPermissionsByType(ctx context.Context, groups teamspeak.GroupAutoUpdateType, perms []teamspeak.PermissionEntry) error
 method (Client) AddTempPassword(ctx context.Context, opts teamspeak.TempPasswordOptions) error
+method (*Client) Address() string
 method (Client) BanClient(ctx context.Context, clid teamspeak.ClientID, opts teamspeak.BanClientOptions) ([]teamspeak.BanID, error)
 method (Client) BanClients(ctx context.Context, clids []teamspeak.ClientID, opts teamspeak.BanClientsOptions) ([]teamspeak.BanID, error)
 method (*Client) ChannelID() teamspeak.ChannelID
 method (*Client) ClientID() teamspeak.ClientID
 method (Client) ClosePrivateChat(ctx context.Context, clid teamspeak.ClientID) error
-method (*Client) CompleteS3FileUpload(ctx context.Context, info *S3FileUploadInfo, opts CompleteS3UploadOptions) error
 method (*Client) Connect(ctx context.Context) error
 method (Client) CopyChannelGroup(ctx context.Context, sourceGroupID teamspeak.ChannelGroupID, targetGroupID teamspeak.ChannelGroupID, name string, groupType teamspeak.GroupType) (teamspeak.ChannelGroupID, error)
 method (Client) CopyServerGroup(ctx context.Context, sourceGroupID teamspeak.ServerGroupID, targetGroupID teamspeak.ServerGroupID, name string, groupType teamspeak.GroupType) (teamspeak.ServerGroupID, error)
 method (Client) CreateChannel(ctx context.Context, opts teamspeak.ChannelCreateOptions) (teamspeak.ChannelID, error)
 method (Client) CreateChannelGroup(ctx context.Context, name string, groupType teamspeak.GroupType) (teamspeak.ChannelGroupID, error)
-method (Client) CreateDirectory(ctx context.Context, channelID teamspeak.ChannelID, dirname string, opts teamspeak.FileOptions) error
 method (Client) CreateServer(ctx context.Context, name string, settings teamspeak.Properties) (teamspeak.ServerCreated, error)
 method (Client) CreateServerGroup(ctx context.Context, name string, groupType teamspeak.GroupType) (teamspeak.ServerGroupID, error)
 method (Client) CreateServerSnapshot(ctx context.Context, opts teamspeak.SnapshotCreateOptions) (teamspeak.ServerSnapshot, error)
@@ -141,12 +137,8 @@ method (Client) DeleteClientPermission(ctx context.Context, clientDBID teamspeak
 method (Client) DeleteClientPermissions(ctx context.Context, clientDBID teamspeak.ClientDBID, perms []teamspeak.Permission) error
 method (Client) DeleteComplaint(ctx context.Context, targetDBID teamspeak.ClientDBID, fromDBID teamspeak.ClientDBID) error
 method (Client) DeleteCustomProperty(ctx context.Context, clientDBID teamspeak.ClientDBID, ident string) error
-method (Client) DeleteFile(ctx context.Context, channelID teamspeak.ChannelID, paths []string, opts teamspeak.FileOptions) error
 method (Client) DeleteMessage(ctx context.Context, messageID teamspeak.MessageID) error
 method (Client) DeletePrivilegeKey(ctx context.Context, token string) error
-method (Client) DeleteQueryLogin(ctx context.Context, clientDBID teamspeak.ClientDBID) error
-method (*Client) DeleteS3File(ctx context.Context, channelID teamspeak.ChannelID, path string, opts S3FileOptions) error
-method (*Client) DeleteS3Files(ctx context.Context, channelID teamspeak.ChannelID, paths []string, opts S3FileOptions) error
 method (Client) DeleteServer(ctx context.Context, id teamspeak.ServerID, opts teamspeak.ServerDeleteOptions) error
 method (Client) DeleteServerGroup(ctx context.Context, serverGroupID teamspeak.ServerGroupID, opts teamspeak.GroupDeleteOptions) error
 method (Client) DeleteServerGroupPermission(ctx context.Context, serverGroupID teamspeak.ServerGroupID, perm teamspeak.Permission) error
@@ -157,12 +149,6 @@ method (Client) DeleteTempPassword(ctx context.Context, password string) error
 method (Client) DeployServerSnapshot(ctx context.Context, snapshot teamspeak.ServerSnapshot, opts teamspeak.SnapshotDeployOptions) ([]teamspeak.ChannelMapping, error)
 method (*Client) Disconnect(ctx context.Context) error
 method (*Client) DisconnectWithMessage(ctx context.Context, message string) error
-method (*Client) DownloadAvatar(ctx context.Context, uid teamspeak.UID, opts teamspeak.FileTransferOptions) ([]byte, bool, error)
-method (Client) DownloadFile(ctx context.Context, host string, channelID teamspeak.ChannelID, path string, opts teamspeak.DownloadFileOptions) ([]byte, error)
-method (*Client) DownloadIcon(ctx context.Context, id teamspeak.IconID, opts teamspeak.FileTransferOptions) ([]byte, bool, error)
-method (*Client) DownloadS3Avatar(ctx context.Context, uid teamspeak.UID, opts S3TransferOptions) ([]byte, bool, error)
-method (*Client) DownloadS3File(ctx context.Context, channelID teamspeak.ChannelID, path string, opts DownloadS3FileOptions) ([]byte, error)
-method (*Client) DownloadS3Icon(ctx context.Context, id teamspeak.IconID, opts S3TransferOptions) ([]byte, bool, error)
 method (Client) EditChannel(ctx context.Context, cid teamspeak.ChannelID, opts teamspeak.ChannelEditOptions) error
 method (Client) EditClient(ctx context.Context, clid teamspeak.ClientID, opts teamspeak.ClientEditOptions) error
 method (Client) EditClientDatabase(ctx context.Context, clientDBID teamspeak.ClientDBID, opts teamspeak.ClientDatabaseEditOptions) error
@@ -190,7 +176,6 @@ method (Client) GetClientProperties(ctx context.Context, clid teamspeak.ClientID
 method (Client) GetClientUIDByID(ctx context.Context, clid teamspeak.ClientID) (teamspeak.UID, error)
 method (Client) GetClientUIDInfoByID(ctx context.Context, clid teamspeak.ClientID) (teamspeak.ClientUIDInfo, error)
 method (Client) GetConnectionInfo(ctx context.Context) (teamspeak.ServerConnectionInfo, error)
-method (Client) GetFileInfo(ctx context.Context, channelID teamspeak.ChannelID, path string, opts teamspeak.FileOptions) (teamspeak.FileEntry, error)
 method (Client) GetHostInfo(ctx context.Context) (teamspeak.Properties, error)
 method (Client) GetInstanceInfo(ctx context.Context) (teamspeak.Properties, error)
 method (Client) GetMessage(ctx context.Context, messageID teamspeak.MessageID) (teamspeak.OfflineMessage, error)
@@ -204,16 +189,10 @@ method (Client) GetServerInfo(ctx context.Context) (teamspeak.Properties, error)
 method (*Client) GetServerVariables(ctx context.Context) (teamspeak.Properties, error)
 method (Client) GetVersion(ctx context.Context) (teamspeak.ServerVersion, error)
 method (*Client) GoString() string
-method (*Client) Host() string
-method (Client) InitFileDownload(ctx context.Context, channelID teamspeak.ChannelID, path string, opts teamspeak.FileDownloadOptions) (*teamspeak.FileDownloadInfo, error)
-method (Client) InitFileUpload(ctx context.Context, channelID teamspeak.ChannelID, path string, size uint64, opts teamspeak.FileUploadOptions) (*teamspeak.FileUploadInfo, error)
-method (*Client) InitS3FileDownload(ctx context.Context, channelID teamspeak.ChannelID, path string, opts S3FileOptions) (*S3FileDownloadInfo, error)
-method (*Client) InitS3FileUpload(ctx context.Context, channelID teamspeak.ChannelID, path string, size uint64, opts S3FileOptions) (*S3FileUploadInfo, error)
 method (Client) IterateClientDatabase(ctx context.Context, opts teamspeak.PagingOptions) iter.Seq2[teamspeak.ClientDatabaseEntry, error]
 method (Client) KickClient(ctx context.Context, clid teamspeak.ClientID, reason teamspeak.Reason, opts teamspeak.ClientKickOptions) error
 method (Client) KickClients(ctx context.Context, clids []teamspeak.ClientID, reason teamspeak.Reason, opts teamspeak.KickClientsOptions) error
 method (Client) ListAPIKeys(ctx context.Context, opts teamspeak.APIKeyListOptions) ([]teamspeak.APIKey, error)
-method (Client) ListActiveTransfers(ctx context.Context) ([]teamspeak.ActiveTransfer, error)
 method (Client) ListBans(ctx context.Context, opts teamspeak.BanListOptions) ([]teamspeak.BanEntry, error)
 method (Client) ListBindings(ctx context.Context, opts teamspeak.BindingListOptions) ([]teamspeak.Binding, error)
 method (Client) ListChannelClientPermissions(ctx context.Context, cid teamspeak.ChannelID, clientDBID teamspeak.ClientDBID, _ teamspeak.PermissionListOptions) ([]teamspeak.PermissionEntry, error)
@@ -227,13 +206,9 @@ method (Client) ListClientPermissions(ctx context.Context, clientDBID teamspeak.
 method (Client) ListClients(ctx context.Context, options teamspeak.ClientListOptions) ([]teamspeak.ClientEntry, error)
 method (Client) ListComplaints(ctx context.Context, opts teamspeak.ComplaintListOptions) ([]teamspeak.Complaint, error)
 method (Client) ListCustomProperties(ctx context.Context, clientDBID teamspeak.ClientDBID) ([]teamspeak.CustomProperty, error)
-method (Client) ListFiles(ctx context.Context, channelID teamspeak.ChannelID, path string, opts teamspeak.FileOptions) ([]teamspeak.FileEntry, error)
-method (Client) ListFilesRecursive(ctx context.Context, channelID teamspeak.ChannelID, path string, opts teamspeak.RecursiveFilesOptions) ([]teamspeak.FileTreeEntry, error)
 method (Client) ListMessages(ctx context.Context, _ teamspeak.MessageListOptions) ([]teamspeak.OfflineMessage, error)
 method (Client) ListPermissions(ctx context.Context) ([]teamspeak.PermissionInfo, error)
 method (Client) ListPrivilegeKeys(ctx context.Context) ([]teamspeak.PrivilegeKey, error)
-method (Client) ListQueryLogins(ctx context.Context, opts teamspeak.QueryLoginListOptions) ([]teamspeak.QueryLogin, error)
-method (*Client) ListS3Files(ctx context.Context, channelID teamspeak.ChannelID, opts S3FileOptions) ([]S3FileEntry, error)
 method (Client) ListServerGroupClients(ctx context.Context, serverGroupID teamspeak.ServerGroupID, opts teamspeak.ServerGroupClientListOptions) ([]teamspeak.ServerGroupMember, error)
 method (Client) ListServerGroupPermissions(ctx context.Context, serverGroupID teamspeak.ServerGroupID, _ teamspeak.PermissionListOptions) ([]teamspeak.PermissionEntry, error)
 method (Client) ListServerGroups(ctx context.Context, _ teamspeak.ServerGroupListOptions) ([]teamspeak.ServerGroup, error)
@@ -273,16 +248,10 @@ method (*Client) OnTextMessage(handler func(TextMessageEvent)) func()
 method (*Client) OnViewChanged(handler func(ViewChangedEvent)) func()
 method (*Client) OnViewReady(handler func(ViewReadyEvent)) func()
 method (Client) PokeClient(ctx context.Context, clid teamspeak.ClientID, message string) error
-method (Client) RemoveAvatar(ctx context.Context) (bool, error)
+method (*Client) RemoteHost() string
 method (Client) RemoveClientFromServerGroup(ctx context.Context, serverGroupID teamspeak.ServerGroupID, clientDBID teamspeak.ClientDBID) error
 method (Client) RemoveClientsFromServerGroup(ctx context.Context, serverGroupID teamspeak.ServerGroupID, clientDBIDs []teamspeak.ClientDBID, opts teamspeak.ServerGroupMembersOptions) error
-method (Client) RemoveIcon(ctx context.Context, id teamspeak.IconID) error
-method (*Client) RemoveS3Avatar(ctx context.Context, _ S3RemoveOptions) error
-method (*Client) RemoveS3Icon(ctx context.Context, id teamspeak.IconID, _ S3RemoveOptions) error
 method (Client) RenameChannelGroup(ctx context.Context, channelGroupID teamspeak.ChannelGroupID, name string) error
-method (Client) RenameFile(ctx context.Context, channelID teamspeak.ChannelID, oldName string, newName string, opts teamspeak.FileRenameOptions) error
-method (*Client) RenameS3File(ctx context.Context, channelID teamspeak.ChannelID, oldPath string, newPath string, opts S3FileOptions) error
-method (*Client) RenameS3Files(ctx context.Context, channelID teamspeak.ChannelID, renames []S3FileRename, opts S3FileOptions) error
 method (Client) RenameServerGroup(ctx context.Context, serverGroupID teamspeak.ServerGroupID, name string) error
 method (Client) ResetPermissions(ctx context.Context) error
 method (*Client) RoundTrip() (RoundTripEstimate, bool)
@@ -304,12 +273,11 @@ method (Client) SetChannelIcon(ctx context.Context, cid teamspeak.ChannelID, ico
 method (Client) SetClientChannelGroup(ctx context.Context, channelGroupID teamspeak.ChannelGroupID, channelID teamspeak.ChannelID, clientDBID teamspeak.ClientDBID) error
 method (Client) SetClientIcon(ctx context.Context, cldbid teamspeak.ClientDBID, icon teamspeak.IconID) error
 method (Client) SetCustomProperty(ctx context.Context, clientDBID teamspeak.ClientDBID, ident string, value string) error
-method (Client) SetQueryLogin(ctx context.Context, name string) (teamspeak.QueryLoginCreated, error)
+method (*Client) SetQueryLogin(ctx context.Context, name string) (QueryLoginCreated, error)
 method (Client) SetServerGroupIcon(ctx context.Context, sgid teamspeak.ServerGroupID, icon teamspeak.IconID) error
 method (Client) SetServerIcon(ctx context.Context, icon teamspeak.IconID) error
 method (Client) StartServer(ctx context.Context, id teamspeak.ServerID) error
 method (*Client) Status() Status
-method (Client) StopFileTransfer(ctx context.Context, serverFileTransferID teamspeak.ServerFileTransferID, opts teamspeak.FileTransferStopOptions) error
 method (Client) StopInstance(ctx context.Context, opts teamspeak.InstanceStopOptions) error
 method (Client) StopServer(ctx context.Context, id teamspeak.ServerID, opts teamspeak.ServerStopOptions) error
 method (*Client) String() string
@@ -321,12 +289,6 @@ method (*Client) UnsubscribeAllChannels(ctx context.Context) error
 method (*Client) UnsubscribeChannel(ctx context.Context, cid teamspeak.ChannelID) error
 method (Client) UpdateClient(ctx context.Context, opts teamspeak.ClientUpdateOptions) error
 method (Client) UpdateMessageFlag(ctx context.Context, messageID teamspeak.MessageID, flags teamspeak.MessageFlags) error
-method (*Client) UploadAvatar(ctx context.Context, data []byte, opts teamspeak.FileTransferOptions) (string, error)
-method (Client) UploadFile(ctx context.Context, host string, channelID teamspeak.ChannelID, path string, data []byte, opts teamspeak.UploadFileOptions) error
-method (*Client) UploadIcon(ctx context.Context, data []byte, opts teamspeak.FileTransferOptions) (teamspeak.IconID, error)
-method (*Client) UploadS3Avatar(ctx context.Context, data []byte, opts S3TransferOptions) (string, error)
-method (*Client) UploadS3File(ctx context.Context, channelID teamspeak.ChannelID, path string, data []byte, opts UploadS3FileOptions) error
-method (*Client) UploadS3Icon(ctx context.Context, data []byte, opts S3TransferOptions) (teamspeak.IconID, error)
 method (Client) UsePrivilegeKey(ctx context.Context, token string) error
 method (*Client) VerifyChannelPassword(ctx context.Context, cid teamspeak.ChannelID, password string) (bool, error)
 method (*Client) VerifyServerPassword(ctx context.Context, password string) (bool, error)
@@ -345,9 +307,6 @@ type ClientServerGroupChange = teamspeak.ClientServerGroupChange
 type ClientServerGroupRemovedEvent = teamspeak.ClientServerGroupRemovedEvent
 type ClientUpdatedEvent = teamspeak.ClientUpdatedEvent
 type CommandMiddleware = teamspeak.CommandMiddleware
-type CompleteS3UploadOptions struct
-field CompleteS3UploadOptions.Password string
-field CompleteS3UploadOptions.ETag string
 type ConnectDoneInfo struct
 field ConnectDoneInfo.Target string
 field ConnectDoneInfo.LocalAddr string
@@ -366,11 +325,6 @@ field DisconnectDoneInfo.Acknowledged bool
 field DisconnectDoneInfo.Duration time.Duration
 type DisconnectStartInfo struct
 type DisconnectedEvent = teamspeak.DisconnectedEvent
-type DownloadS3FileOptions struct
-field DownloadS3FileOptions.Transfer S3TransferOptions
-field DownloadS3FileOptions.Password string
-field DownloadS3FileOptions.SeekPosition uint64
-field DownloadS3FileOptions.MaxSize uint64
 type Event = teamspeak.Event
 type EventMiddleware func(next func(Event)) func(Event)
 type GroupWhisperScope uint8
@@ -393,6 +347,12 @@ type Option interface
 sealed Option
 type PluginCommandEvent = teamspeak.PluginCommandEvent
 type PokeEvent = teamspeak.PokeEvent
+type QueryLoginCreated struct
+field QueryLoginCreated.Name string
+field QueryLoginCreated.Password string
+method (QueryLoginCreated) GoString() string
+method (QueryLoginCreated) LogValue() slog.Value
+method (QueryLoginCreated) String() string
 type ReconnectOptions = teamspeak.ReconnectOptions
 type ReconnectScheduledInfo struct
 field ReconnectScheduledInfo.Cause error
@@ -435,62 +395,14 @@ field ResolverOptions.NicknameLookup bool
 type RoundTripEstimate struct
 field RoundTripEstimate.Mean time.Duration
 field RoundTripEstimate.Deviation time.Duration
-type S3DownloadOptions struct
-field S3DownloadOptions.Transfer S3TransferOptions
-field S3DownloadOptions.SeekPosition uint64
-type S3FileDownloadInfo struct
-field S3FileDownloadInfo.Path string
-field S3FileDownloadInfo.URL string
-field S3FileDownloadInfo.ChannelID teamspeak.ChannelID
-type S3FileEntry struct
-field S3FileEntry.ModifiedAt time.Time
-field S3FileEntry.Path string
-field S3FileEntry.Size uint64
-type S3FileOptions struct
-field S3FileOptions.Password string
-type S3FileRename struct
-field S3FileRename.OldPath string
-field S3FileRename.NewPath string
-type S3FileUploadInfo struct
-field S3FileUploadInfo.Path string
-field S3FileUploadInfo.URL string
-field S3FileUploadInfo.Size uint64
-field S3FileUploadInfo.ChannelID teamspeak.ChannelID
-type S3RemoveOptions struct
-type S3TransferError struct
-field S3TransferError.Err error
-field S3TransferError.Code string
-field S3TransferError.Status int
-method (*S3TransferError) Error() string
-method (*S3TransferError) Unwrap() []error
-type S3TransferOptions struct
-field S3TransferOptions.HTTPClient *http.Client
-type S3UnsupportedError struct
-field S3UnsupportedError.Family ServerFamily
-field S3UnsupportedError.Version string
-field S3UnsupportedError.Extensions []string
-method (*S3UnsupportedError) Error() string
-type S3UploadResult struct
-field S3UploadResult.ETag string
-type ServerCapabilities struct
-field ServerCapabilities.Version string
-field ServerCapabilities.WelcomeMessage string
-field ServerCapabilities.Family ServerFamily
-field ServerCapabilities.UIDAlgorithm identity.UIDAlgorithm
-field ServerCapabilities.ServerUID string
-field ServerCapabilities.HostMessage string
-field ServerCapabilities.Extensions []string
-field ServerCapabilities.Major int
-field ServerCapabilities.ServerID teamspeak.ServerID
-field ServerCapabilities.HostMessageMode teamspeak.HostMessageMode
-method (ServerCapabilities) HasExtension(name string) bool
+type ServerCapabilities = teamspeak.ServerCapabilities
 type ServerEditedEvent = teamspeak.ServerEditedEvent
 type ServerFamily = teamspeak.ServerFamily
 type ServerView struct
 field ServerView.Self *teamspeak.ClientEntry
-field ServerView.Server teamspeak.Properties
 field ServerView.ServerGroups []teamspeak.ServerGroup
 field ServerView.ChannelGroups []teamspeak.ChannelGroup
+field ServerView.Server ViewServer
 field ServerView.Revision uint64
 field ServerView.Status ViewStatus
 field ServerView.GroupsLoaded bool
@@ -502,10 +414,7 @@ method (ServerView) Client(id teamspeak.ClientID) (teamspeak.ClientEntry, bool)
 method (ServerView) Clients() []teamspeak.ClientEntry
 method (ServerView) ClientsIn(id teamspeak.ChannelID) []teamspeak.ClientEntry
 method (ServerView) Path(id teamspeak.ChannelID) []teamspeak.Channel
-method (ServerView) ServerBannerImageURL() string
 method (ServerView) ServerGroup(id teamspeak.ServerGroupID) (teamspeak.ServerGroup, bool)
-method (ServerView) ServerIconID() teamspeak.IconID
-method (ServerView) ServerName() string
 type SessionEndInfo struct
 field SessionEndInfo.Cause error
 field SessionEndInfo.Duration time.Duration
@@ -538,13 +447,32 @@ field Trace.DisconnectDone func(DisconnectDoneInfo)
 field Trace.SessionEnd func(SessionEndInfo)
 field Trace.ReconnectScheduled func(ReconnectScheduledInfo)
 field Trace.ReconnectStopped func(ReconnectStoppedInfo)
-type UploadS3FileOptions struct
-field UploadS3FileOptions.Transfer S3TransferOptions
-field UploadS3FileOptions.Password string
 type ViewChangedEvent struct
 field ViewChangedEvent.Revision uint64
 type ViewReadyEvent struct
 field ViewReadyEvent.Revision uint64
+type ViewServer struct
+field ViewServer.BannerMode *teamspeak.BannerMode
+field ViewServer.BannerInterval *time.Duration
+field ViewServer.MaxClients *int32
+field ViewServer.ReservedSlots *int32
+field ViewServer.CodecEncryptionMode *teamspeak.CodecEncryptionMode
+field ViewServer.HostMessageMode *teamspeak.HostMessageMode
+field ViewServer.Raw teamspeak.Properties
+field ViewServer.Name string
+field ViewServer.PhoneticName string
+field ViewServer.BannerURL string
+field ViewServer.BannerImageURL string
+field ViewServer.WelcomeMessage string
+field ViewServer.HostMessage string
+field ViewServer.HostButtonTooltip string
+field ViewServer.HostButtonURL string
+field ViewServer.HostButtonImageURL string
+field ViewServer.DefaultServerGroup teamspeak.ServerGroupID
+field ViewServer.DefaultChannelGroup teamspeak.ChannelGroupID
+field ViewServer.DefaultChannelAdminGroup teamspeak.ChannelGroupID
+field ViewServer.IconID teamspeak.IconID
+method (ViewServer) Clone() ViewServer
 type ViewStatus int
 method (ViewStatus) String() string
 type VoiceOptions struct

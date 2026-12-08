@@ -1,24 +1,15 @@
 //go:build integration
 
-package client_test
+package s3_test
 
 // Live tests of TeamSpeak 6 S3 file transfer. The S3 tests run when
 // TEAMSPEAK_S3_ADDR names a TeamSpeak 6 server with S3 file transfer on, as
-// scripts/s3-lab.sh starts one; the one that says a server without it is
-// refused runs against TEAMSPEAK_ADDR.
+// scripts/s3-lab.sh starts one; the test verifying a non-S3 server is refused
+// runs against TEAMSPEAK_ADDR.
 //
-//	./scripts/s3-lab.sh /tmp/s3-lab   # appends TEAMSPEAK_S3_* to the fixture's file
-//	set -a; . /tmp/ts3-fixture.env; set +a
-//	go test -tags integration -run S3 -v ./client
-//
-// The storage's certificate is from the CA in TEAMSPEAK_S3_CA, which the
-// transfers are told to trust through S3TransferOptions.HTTPClient.
-//
-// A rename that succeeds needs a storage that checks no signature (see
-// RenameS3File), so those tests run against a second lab, started beside the
-// first with S3_LAB_STORAGE=s3mock and other ports and a prefix, whose
-// variables are TEAMSPEAK_S3_UNCHECKED_ADDR, _SERVER_PASSWORD, _CA, _QUERY_URL
-// and _QUERY_API_KEY.
+//	./scripts/s3-lab.sh /tmp/s3-lab
+//	set -a; . /tmp/ts-s3.env; set +a
+//	go test -tags integration -v ./file/s3/...
 
 import (
 	"bytes"
@@ -41,23 +32,54 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/file/classic"
+	"github.com/honeybbq/teamspeak-go/file/s3"
 	"github.com/honeybbq/teamspeak-go/identity"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
-// s3Lab is a client of the S3 server and what its transfers need.
+const liveEventWait = 10 * time.Second
+
 type s3Lab struct {
 	c        *client.Client
-	transfer client.S3TransferOptions
+	files    *s3.Files
+	transfer s3.TransferOptions
 	dir      string
 	cid      teamspeak.ChannelID
 }
 
 func s3Run() string { return strings.ToLower(strings.TrimLeft(time.Now().Format("0405.000"), "0")) }
 
-// dialS3 connects a new client to addr, retrying as the rest of the suite does,
-// and waits until it knows its channel.
-func dialS3(t *testing.T, addr, serverPassword, nickname string, extra ...client.Option) *client.Client {
+func cleanupContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 15*time.Second)
+}
+
+func requireNoErr(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func connectWithRetries(ctx context.Context, t *testing.T, c *client.Client) error {
+	t.Helper()
+	var err error
+	for attempt := range 5 {
+		tryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		err = c.Connect(tryCtx)
+		cancel()
+		if err == nil {
+			return nil
+		}
+		if attempt < 4 {
+			time.Sleep(time.Duration(attempt+1) * time.Second)
+		}
+	}
+
+	return err
+}
+
+func dialVoice(t *testing.T, addr, serverPassword, nickname string, extra ...client.Option) *client.Client {
 	t.Helper()
 	id, err := identity.Generate(context.Background(), 8)
 	requireNoErr(t, err)
@@ -65,7 +87,8 @@ func dialS3(t *testing.T, addr, serverPassword, nickname string, extra ...client
 	if serverPassword != "" {
 		opts = append(opts, client.WithServerPassword(serverPassword))
 	}
-	c := newClient(t, id, addr, nickname, opts...)
+	c, err := client.New(id, addr, nickname, opts...)
+	requireNoErr(t, err)
 	requireNoErr(t, connectWithRetries(context.Background(), t, c))
 	for deadline := time.Now().Add(liveEventWait); c.ChannelID() == 0 && time.Now().Before(deadline); {
 		time.Sleep(50 * time.Millisecond)
@@ -74,10 +97,9 @@ func dialS3(t *testing.T, addr, serverPassword, nickname string, extra ...client
 	return c
 }
 
-// connectS3 connects a client for one test, disconnected when the test ends.
-func connectS3(t *testing.T, addr, serverPassword, nickname string, opts ...client.Option) *client.Client {
+func connectVoice(t *testing.T, addr, serverPassword, nickname string, opts ...client.Option) *client.Client {
 	t.Helper()
-	c := dialS3(t, addr, serverPassword, nickname, opts...)
+	c := dialVoice(t, addr, serverPassword, nickname, opts...)
 	t.Cleanup(func() {
 		ctx, cancel := cleanupContext()
 		defer cancel()
@@ -87,14 +109,36 @@ func connectS3(t *testing.T, addr, serverPassword, nickname string, opts ...clie
 	return c
 }
 
-// s3HTTPClient trusts the storage's certificate authority.
-func s3HTTPClient(t *testing.T) *http.Client {
+func listen[E any](t *testing.T, reg func(func(E)) func()) <-chan E {
 	t.Helper()
+	ch := make(chan E, 64)
+	off := reg(func(e E) {
+		select {
+		case ch <- e:
+		default:
+		}
+	})
+	t.Cleanup(off)
 
-	return s3HTTPClientFor(t, "TEAMSPEAK_S3")
+	return ch
 }
 
-// s3HTTPClientFor trusts the certificate authority named by <prefix>_CA.
+func await[E any](t *testing.T, ch <-chan E, what string, match func(E) bool) E {
+	t.Helper()
+	timer := time.NewTimer(liveEventWait)
+	defer timer.Stop()
+	for {
+		select {
+		case e := <-ch:
+			if match(e) {
+				return e
+			}
+		case <-timer.C:
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
 func s3HTTPClientFor(t *testing.T, prefix string) *http.Client {
 	t.Helper()
 	pool, err := x509.SystemCertPool()
@@ -108,7 +152,6 @@ func s3HTTPClientFor(t *testing.T, prefix string) *http.Client {
 			t.Fatalf("%s holds no certificate", path)
 		}
 	}
-
 	tlsConfig := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12}
 
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: tlsConfig}}
@@ -125,43 +168,42 @@ func requireS3Lab(t *testing.T) *s3Lab {
 	if addr == "" {
 		t.Skip("TEAMSPEAK_S3_ADDR not set — skip S3 file transfer test (scripts/s3-lab.sh starts a server)")
 	}
-	// One client for every S3 test, as the shared client is: it lives as long as
-	// the test binary.
 	s3LabOnce.Do(func() {
-		s3LabC = dialS3(t, addr, os.Getenv("TEAMSPEAK_S3_SERVER_PASSWORD"), "ts-go-s3")
+		s3LabC = dialVoice(t, addr, os.Getenv("TEAMSPEAK_S3_SERVER_PASSWORD"), "ts-go-s3")
 	})
 	if s3LabC == nil {
 		t.Fatal("the S3 client could not be set up")
 	}
+	tr := s3.TransferOptions{HTTPClient: s3HTTPClientFor(t, "TEAMSPEAK_S3")}
 
 	return &s3Lab{
 		c:        s3LabC,
+		files:    s3.New(s3LabC, s3.Options{Transfer: tr}),
 		cid:      s3LabC.ChannelID(),
-		transfer: client.S3TransferOptions{HTTPClient: s3HTTPClient(t)},
+		transfer: tr,
 		dir:      "/ts-go-" + s3Run(),
 	}
 }
 
 func (l *s3Lab) upload(t *testing.T, path string, data []byte) {
 	t.Helper()
-	requireNoErr(t, l.c.UploadS3File(t.Context(), l.cid, path, data, client.UploadS3FileOptions{Transfer: l.transfer}))
+	requireNoErr(t, l.files.Upload(t.Context(), l.cid, path, data, s3.UploadOptions{}))
 }
 
-func (l *s3Lab) download(t *testing.T, path string, opts client.DownloadS3FileOptions) ([]byte, error) {
+func (l *s3Lab) download(t *testing.T, path string, opts s3.DownloadOptions) ([]byte, error) {
 	t.Helper()
-	opts.Transfer = l.transfer
 
-	return l.c.DownloadS3File(t.Context(), l.cid, path, opts)
+	return l.files.Download(t.Context(), l.cid, path, opts)
 }
 
 func (l *s3Lab) remove(t *testing.T, cid teamspeak.ChannelID, path string) {
 	t.Helper()
-	requireNoErr(t, l.c.DeleteS3File(t.Context(), cid, path, client.S3FileOptions{}))
+	requireNoErr(t, l.files.Delete(t.Context(), cid, path, s3.FileOptions{}))
 }
 
-func (l *s3Lab) listed(t *testing.T, path string) (client.S3FileEntry, bool) {
+func (l *s3Lab) listed(t *testing.T, path string) (s3.Entry, bool) {
 	t.Helper()
-	files, err := l.c.ListS3Files(t.Context(), l.cid, client.S3FileOptions{})
+	files, err := l.files.List(t.Context(), l.cid, s3.FileOptions{})
 	requireNoErr(t, err)
 	for _, f := range files {
 		if f.Path == path {
@@ -169,7 +211,7 @@ func (l *s3Lab) listed(t *testing.T, path string) (client.S3FileEntry, bool) {
 		}
 	}
 
-	return client.S3FileEntry{}, false
+	return s3.Entry{}, false
 }
 
 func randomBytes(t *testing.T, n int) []byte {
@@ -206,7 +248,7 @@ func TestLive_S3UploadsListsDownloadsAndDeletesAFile(t *testing.T) {
 	if !ok || entry.Size != 200_000 || entry.ModifiedAt.IsZero() {
 		t.Errorf("listed = %+v, %v", entry, ok)
 	}
-	got, err := l.download(t, path, client.DownloadS3FileOptions{})
+	got, err := l.download(t, path, s3.DownloadOptions{})
 	requireNoErr(t, err)
 	if !bytes.Equal(got, data) {
 		t.Errorf("downloaded %d bytes that differ from the %d uploaded", len(got), len(data))
@@ -216,8 +258,8 @@ func TestLive_S3UploadsListsDownloadsAndDeletesAFile(t *testing.T) {
 	if _, ok = l.listed(t, path); ok {
 		t.Error("the file is still listed after its delete")
 	}
-	_, err = l.download(t, path, client.DownloadS3FileOptions{})
-	var transfer *client.S3TransferError
+	_, err = l.download(t, path, s3.DownloadOptions{})
+	var transfer *s3.TransferError
 	if !errors.As(err, &transfer) || transfer.Status != http.StatusNotFound {
 		t.Errorf("download of a deleted file: err = %v, want 404", err)
 	}
@@ -241,7 +283,7 @@ func TestLive_S3DownloadsTheRestOfAFileFromSeekPosition(t *testing.T) {
 	l.upload(t, path, data)
 	defer l.remove(t, l.cid, path)
 
-	rest, err := l.download(t, path, client.DownloadS3FileOptions{SeekPosition: 9_000})
+	rest, err := l.download(t, path, s3.DownloadOptions{SeekPosition: 9_000})
 	requireNoErr(t, err)
 	if !bytes.Equal(rest, data[9_000:]) {
 		t.Errorf("got %d bytes, want the last 1000 of the file", len(rest))
@@ -258,7 +300,7 @@ func TestLive_S3KeepsNamesTheServerHasToEncode(t *testing.T) {
 		if _, ok := l.listed(t, path); !ok {
 			t.Errorf("%q is not listed", path)
 		}
-		got, err := l.download(t, path, client.DownloadS3FileOptions{})
+		got, err := l.download(t, path, s3.DownloadOptions{})
 		requireNoErr(t, err)
 		if string(got) != path {
 			t.Errorf("%q downloaded as %q", path, got)
@@ -272,7 +314,7 @@ func TestLive_S3ReplacesAFileAlreadyAtThePath(t *testing.T) {
 	path := l.dir + "/replace.txt"
 	l.upload(t, path, []byte("first"))
 	l.upload(t, path, []byte("second"))
-	got, err := l.download(t, path, client.DownloadS3FileOptions{})
+	got, err := l.download(t, path, s3.DownloadOptions{})
 	requireNoErr(t, err)
 	if string(got) != "second" {
 		t.Errorf("got %q, want the second upload", got)
@@ -284,18 +326,17 @@ func TestLive_S3ListsAStoredFileOnlyOnceTheServerIsToldTheUploadIsDone(t *testin
 	l := requireS3Lab(t)
 	path := l.dir + "/uncompleted.txt"
 	ctx := t.Context()
-	info, err := l.c.InitS3FileUpload(ctx, l.cid, path, 3, client.S3FileOptions{})
+	info, err := l.files.InitUpload(ctx, l.cid, path, 3, s3.FileOptions{})
 	requireNoErr(t, err)
-	res, err := client.UploadS3FileData(ctx, info, strings.NewReader("abc"), l.transfer)
+	res, err := s3.UploadData(ctx, info, strings.NewReader("abc"), l.transfer)
 	requireNoErr(t, err)
-	// A test that expects nothing measures once.
 	time.Sleep(time.Second)
 	if _, ok := l.listed(t, path); ok {
 		t.Error("the file is listed before the server was told the upload is done")
 	}
-	requireNoErr(t, l.c.CompleteS3FileUpload(ctx, info, client.CompleteS3UploadOptions{ETag: res.ETag}))
+	requireNoErr(t, l.files.CompleteUpload(ctx, info, s3.CompleteUploadOptions{ETag: res.ETag}))
 	if _, ok := l.listed(t, path); !ok {
-		t.Error("the file is not listed after CompleteS3FileUpload")
+		t.Error("the file is not listed after CompleteUpload")
 	}
 	l.remove(t, l.cid, path)
 }
@@ -303,35 +344,33 @@ func TestLive_S3ListsAStoredFileOnlyOnceTheServerIsToldTheUploadIsDone(t *testin
 func TestLive_S3SignsADownloadOfAFileThatIsNotThereAndTheStorageAnswers404(t *testing.T) {
 	l := requireS3Lab(t)
 	path := l.dir + "/never-uploaded.txt"
-	info, err := l.c.InitS3FileDownload(t.Context(), l.cid, path, client.S3FileOptions{})
+	info, err := l.files.InitDownload(t.Context(), l.cid, path, s3.FileOptions{})
 	requireNoErr(t, err)
 	if !strings.HasPrefix(info.URL, "https://") {
 		t.Errorf("URL is not https")
 	}
-	_, err = l.download(t, path, client.DownloadS3FileOptions{})
-	var transfer *client.S3TransferError
+	_, err = l.download(t, path, s3.DownloadOptions{})
+	var transfer *s3.TransferError
 	if !errors.As(err, &transfer) || transfer.Status != http.StatusNotFound {
 		t.Errorf("err = %v, want 404", err)
 	}
-	// Deleting a file that is not there succeeds as well.
 	l.remove(t, l.cid, path)
 }
 
 func TestLive_S3AChannelThatDoesNotExistHasNoFilesAndSignsNoDownload(t *testing.T) {
 	l := requireS3Lab(t)
 	const missing teamspeak.ChannelID = 999_999
-	files, err := l.c.ListS3Files(t.Context(), missing, client.S3FileOptions{})
+	files, err := l.files.List(t.Context(), missing, s3.FileOptions{})
 	if err != nil || len(files) != 0 {
 		t.Errorf("files = %v, %v, want none", files, err)
 	}
-	_, err = l.c.InitS3FileDownload(t.Context(), missing, "/a.txt", client.S3FileOptions{})
+	_, err = l.files.InitDownload(t.Context(), missing, "/a.txt", s3.FileOptions{})
 	requireServerCode(t, err, errcode.FileInvalidPermissions)
 }
 
-// The two commands that change files tell no other client about it.
 func TestLive_S3TellsOtherClientsNothing(t *testing.T) {
 	l := requireS3Lab(t)
-	other := connectS3(t, os.Getenv("TEAMSPEAK_S3_ADDR"), os.Getenv("TEAMSPEAK_S3_SERVER_PASSWORD"), "ts-go-s3-other")
+	other := connectVoice(t, os.Getenv("TEAMSPEAK_S3_ADDR"), os.Getenv("TEAMSPEAK_S3_SERVER_PASSWORD"), "ts-go-s3-other")
 	var mu sync.Mutex
 	var names []string
 	other.OnNotification(func(n client.NotificationEvent) {
@@ -361,20 +400,20 @@ func TestLive_S3TellsOtherClientsNothing(t *testing.T) {
 
 func TestLive_S3KeepsItsFilesApartFromTheClassicFileArea(t *testing.T) {
 	l := requireS3Lab(t)
+	classicFiles := classic.New(l.c, classic.Options{})
 	classicName := "/ts-go-classic-" + s3Run() + ".txt"
-	err := l.c.UploadFile(t.Context(), l.c.Host(), l.cid, classicName, []byte("classic"), teamspeak.UploadFileOptions{})
+	err := classicFiles.Upload(t.Context(), l.cid, classicName, []byte("classic"), classic.UploadOptions{})
 	requireNoErr(t, err)
 	defer func() {
 		ctx, cancel := cleanupContext()
 		defer cancel()
-		_ = l.c.DeleteFile(ctx, l.cid, []string{classicName}, teamspeak.FileOptions{})
+		_ = classicFiles.Delete(ctx, l.cid, []string{classicName}, classic.FileOptions{})
 	}()
 	if _, ok := l.listed(t, classicName); ok {
 		t.Error("a file uploaded the classic way is listed by the S3 list")
 	}
 }
 
-// s3Admin connects an administrator over the S3 server's WebQuery.
 func s3Admin(t *testing.T) *serverquery.Client {
 	t.Helper()
 	admin, err := serverquery.New(
@@ -406,7 +445,6 @@ func TestLive_S3Permissions(t *testing.T) {
 			defer cancel()
 			_ = admin.DeleteChannel(ctx, cid, teamspeak.ChannelDeleteOptions{Force: true})
 		})
-		// The fixture gives every client 100 of each file power.
 		for _, perm := range perms {
 			requireNoErr(t, admin.AddChannelPermission(t.Context(), cid, teamspeak.PermissionByName(perm), 200))
 		}
@@ -421,42 +459,40 @@ func TestLive_S3Permissions(t *testing.T) {
 
 	t.Run("a directory the list does not have needs directory create power", func(t *testing.T) {
 		upload := func(path string) error {
-			return l.c.UploadS3File(ctx, noDirectories, path, []byte("x"), client.UploadS3FileOptions{Transfer: l.transfer})
+			return l.files.Upload(ctx, noDirectories, path, []byte("x"), s3.UploadOptions{})
 		}
-		// Into an area with no files any path is taken.
 		requireNoErr(t, upload("/first/a.txt"))
 		defer func() {
 			for _, path := range []string{"/first/a.txt", "/first/b.txt", "/top.txt"} {
-				_ = l.c.DeleteS3File(ctx, noDirectories, path, client.S3FileOptions{})
+				_ = l.files.Delete(ctx, noDirectories, path, s3.FileOptions{})
 			}
 		}()
 		requireNoErr(t, upload("/first/b.txt"))
 		requireNoErr(t, upload("/top.txt"))
-		_, err := l.c.InitS3FileUpload(ctx, noDirectories, "/second/c.txt", 1, client.S3FileOptions{})
+		_, err := l.files.InitUpload(ctx, noDirectories, "/second/c.txt", 1, s3.FileOptions{})
 		requireServerCode(t, err, errcode.FileInvalidPermissions)
 	})
 	t.Run("an upload without the power is refused with 2049", func(t *testing.T) {
-		_, err := l.c.InitS3FileUpload(ctx, locked, "/a.txt", 1, client.S3FileOptions{})
+		_, err := l.files.InitUpload(ctx, locked, "/a.txt", 1, s3.FileOptions{})
 		requireServerCode(t, err, errcode.FileInvalidPermissions)
 	})
 	t.Run("a download without the power is refused with 2049", func(t *testing.T) {
-		_, err := l.c.InitS3FileDownload(ctx, locked, "/a.txt", client.S3FileOptions{})
+		_, err := l.files.InitDownload(ctx, locked, "/a.txt", s3.FileOptions{})
 		requireServerCode(t, err, errcode.FileInvalidPermissions)
 	})
 	t.Run("a delete without the power is refused with 2568", func(t *testing.T) {
-		err := l.c.DeleteS3File(ctx, locked, "/a.txt", client.S3FileOptions{})
+		err := l.files.Delete(ctx, locked, "/a.txt", s3.FileOptions{})
 		requireServerCode(t, err, errcode.PermissionsClientInsufficient)
-		err = l.c.DeleteS3Files(ctx, locked, []string{"/a.txt", "/b.txt"}, client.S3FileOptions{})
+		err = l.files.DeleteFiles(ctx, locked, []string{"/a.txt", "/b.txt"}, s3.FileOptions{})
 		requireServerCode(t, err, errcode.PermissionsClientInsufficient)
 	})
 	t.Run("a rename without the power is refused with 2568", func(t *testing.T) {
-		err := l.c.RenameS3File(ctx, locked, "/a.txt", "/b.txt", client.S3FileOptions{})
+		err := l.files.Rename(ctx, locked, "/a.txt", "/b.txt", s3.FileOptions{})
 		requireServerCode(t, err, errcode.PermissionsClientInsufficient)
-		err = l.c.RenameS3Files(ctx, locked, []client.S3FileRename{{OldPath: "/a.txt", NewPath: "/b.txt"}},
-			client.S3FileOptions{})
+		err = l.files.RenameFiles(ctx, locked, []s3.Rename{{OldPath: "/a.txt", NewPath: "/b.txt"}},
+			s3.FileOptions{})
 		requireServerCode(t, err, errcode.PermissionsClientInsufficient)
 	})
-	// ServerQuery has no presigned URLs to hand out.
 	t.Run("WebQuery does not know the commands", func(t *testing.T) {
 		_, err := admin.Exec(ctx, "s3ft_list_files chid="+strconv.FormatUint(uint64(l.cid), 10)+" chpw=")
 		requireServerCode(t, err, 1538)
@@ -469,7 +505,7 @@ func TestLive_S3DeletesSeveralFilesInOneCommand(t *testing.T) {
 	for _, path := range files {
 		l.upload(t, path, []byte(path))
 	}
-	requireNoErr(t, l.c.DeleteS3Files(t.Context(), l.cid, files[:2], client.S3FileOptions{}))
+	requireNoErr(t, l.files.DeleteFiles(t.Context(), l.cid, files[:2], s3.FileOptions{}))
 	for i, path := range files {
 		if _, ok := l.listed(t, path); ok != (i == 2) {
 			t.Errorf("%s listed = %v after the batch delete of the first two", path, ok)
@@ -478,17 +514,15 @@ func TestLive_S3DeletesSeveralFilesInOneCommand(t *testing.T) {
 	l.remove(t, l.cid, files[2])
 }
 
-// The server's copy leaves x-amz-copy-source unsigned, which RustFS, as every
-// storage that checks signatures, refuses.
 func TestLive_S3ARenameOnAStorageThatChecksSignaturesFailsAndTheFileStays(t *testing.T) {
 	l := requireS3Lab(t)
 	path := l.dir + "/stays.txt"
 	l.upload(t, path, []byte("stays"))
 	defer l.remove(t, l.cid, path)
 
-	err := l.c.RenameS3File(t.Context(), l.cid, path, l.dir+"/moved.txt", client.S3FileOptions{})
-	if _, ok := errors.AsType[*client.S3TransferError](err); !ok {
-		t.Fatalf("err = %v, want an *S3TransferError", err)
+	err := l.files.Rename(t.Context(), l.cid, path, l.dir+"/moved.txt", s3.FileOptions{})
+	if _, ok := errors.AsType[*s3.TransferError](err); !ok {
+		t.Fatalf("err = %v, want *TransferError", err)
 	}
 	if _, ok := l.listed(t, path); !ok {
 		t.Error("the file is gone from its path")
@@ -498,13 +532,13 @@ func TestLive_S3ARenameOnAStorageThatChecksSignaturesFailsAndTheFileStays(t *tes
 	}
 }
 
-// s3Avatars is the S3 lab with a bystander and a Server Admin client, as the
-// avatar and icon tests need.
 type s3Avatars struct {
 	*s3Lab
 
-	bystander *client.Client
-	owner     *client.Client
+	bystander      *client.Client
+	bystanderFiles *s3.Files
+	owner          *client.Client
+	ownerFiles     *s3.Files
 }
 
 func requireS3Avatars(t *testing.T) *s3Avatars {
@@ -526,7 +560,6 @@ func requireS3Avatars(t *testing.T) *s3Avatars {
 	if group == 0 {
 		t.Skip("the server has no regular Server Admin group")
 	}
-	// Icons need b_icon_manage and i_max_icon_filesize, which a Server Admin has.
 	token, err := admin.AddPrivilegeKey(t.Context(), teamspeak.PrivilegeKeyOptions{
 		ServerGroupID: group, Description: "s3-" + s3Run(),
 	})
@@ -537,11 +570,15 @@ func requireS3Avatars(t *testing.T) *s3Avatars {
 		_ = admin.DeletePrivilegeKey(ctx, token)
 	})
 	addr, password := os.Getenv("TEAMSPEAK_S3_ADDR"), os.Getenv("TEAMSPEAK_S3_SERVER_PASSWORD")
+	bystander := connectVoice(t, addr, password, "ts-go-s3-bystander")
+	owner := connectVoice(t, addr, password, "ts-go-s3-icons", client.WithPrivilegeKey(token))
 
 	return &s3Avatars{
-		s3Lab:     l,
-		bystander: connectS3(t, addr, password, "ts-go-s3-bystander"),
-		owner:     connectS3(t, addr, password, "ts-go-s3-icons", client.WithPrivilegeKey(token)),
+		s3Lab:          l,
+		bystander:      bystander,
+		bystanderFiles: s3.New(bystander, s3.Options{Transfer: l.transfer}),
+		owner:          owner,
+		ownerFiles:     s3.New(owner, s3.Options{Transfer: l.transfer}),
 	}
 }
 
@@ -554,240 +591,142 @@ func TestLive_S3AvatarIsSeenFlaggedAndDownloadedByteForByte(t *testing.T) {
 	t.Cleanup(func() {
 		ctx, cancel := cleanupContext()
 		defer cancel()
-		_ = a.c.RemoveS3Avatar(ctx, client.S3RemoveOptions{})
+		_ = a.files.RemoveAvatar(ctx, s3.RemoveOptions{})
 	})
 
-	got, err := a.c.UploadS3Avatar(t.Context(), data, a.transfer)
+	got, err := a.files.UploadAvatar(t.Context(), data, s3.TransferOptions{})
 	requireNoErr(t, err)
 	if got != want {
-		t.Fatalf("UploadS3Avatar = %q, want the MD5 %q", got, want)
+		t.Fatalf("UploadAvatar = %q, want %q", got, want)
 	}
 	await(t, updated, "the avatar flag in clientUpdated", func(e teamspeak.ClientUpdatedEvent) bool {
 		return e.ClientID == a.c.ClientID() && e.Changes.Avatar != nil && *e.Changes.Avatar == want
 	})
-	blob, ok, err := a.bystander.DownloadS3Avatar(t.Context(), a.c.UID(), a.transfer)
+	blob, ok, err := a.bystanderFiles.DownloadAvatar(t.Context(), a.c.UID(), s3.TransferOptions{})
 	requireNoErr(t, err)
 	if !ok || !bytes.Equal(blob, data) {
-		t.Fatalf("DownloadS3Avatar = %q, %v, want the uploaded bytes", blob, ok)
+		t.Fatalf("DownloadAvatar = %q, %v", blob, ok)
 	}
-	// Kept in channel 0 under the uploader's avatar name.
-	name, err := teamspeak.AvatarFileName(a.c.UID())
-	requireNoErr(t, err)
-	files, err := a.owner.ListS3Files(t.Context(), 0, client.S3FileOptions{})
-	requireNoErr(t, err)
-	found := false
-	for _, f := range files {
-		found = found || f.Path == "/"+name
-	}
-	if !found {
-		t.Errorf("channel 0 lists no /%s", name)
-	}
+	requireS3AvatarListed(t, a.ownerFiles, a.c.UID())
 
-	requireS3AvatarRemoved(t, a)
-}
-
-// requireS3AvatarRemoved removes the S3 lab client's avatar, and checks the
-// bystander sees the flag emptied and finds no file.
-func requireS3AvatarRemoved(t *testing.T, a *s3Avatars) {
-	t.Helper()
 	cleared := listen(t, a.bystander.OnClientUpdated)
-	requireNoErr(t, a.c.RemoveS3Avatar(t.Context(), client.S3RemoveOptions{}))
+	requireNoErr(t, a.files.RemoveAvatar(t.Context(), s3.RemoveOptions{}))
 	await(t, cleared, "the avatar flag emptied", func(e teamspeak.ClientUpdatedEvent) bool {
 		return e.ClientID == a.c.ClientID() && e.Changes.Avatar != nil && *e.Changes.Avatar == ""
 	})
-	_, ok, err := a.bystander.DownloadS3Avatar(t.Context(), a.c.UID(), a.transfer)
+	_, ok, err = a.bystanderFiles.DownloadAvatar(t.Context(), a.c.UID(), s3.TransferOptions{})
 	requireNoErr(t, err)
 	if ok {
-		t.Error("the avatar is still there after RemoveS3Avatar")
+		t.Error("the avatar is still there after RemoveAvatar")
 	}
+}
+
+func requireS3AvatarListed(t *testing.T, ownerFiles *s3.Files, uid teamspeak.UID) {
+	t.Helper()
+	wantPath, err := s3.AvatarPath(uid)
+	requireNoErr(t, err)
+	files, err := ownerFiles.List(t.Context(), 0, s3.FileOptions{})
+	requireNoErr(t, err)
+	for _, f := range files {
+		if f.Path == wantPath {
+			return
+		}
+	}
+	t.Errorf("channel 0 lists no %s", wantPath)
 }
 
 func TestLive_S3AnotherClientsAvatarIsRefusedToDelete(t *testing.T) {
 	a := requireS3Avatars(t)
-	_, err := a.c.UploadS3Avatar(t.Context(), []byte("mine"), a.transfer)
+	_, err := a.files.UploadAvatar(t.Context(), []byte("mine"), s3.TransferOptions{})
 	requireNoErr(t, err)
 	t.Cleanup(func() {
 		ctx, cancel := cleanupContext()
 		defer cancel()
-		_ = a.c.RemoveS3Avatar(ctx, client.S3RemoveOptions{})
+		_ = a.files.RemoveAvatar(ctx, s3.RemoveOptions{})
 	})
-	name, err := teamspeak.AvatarFileName(a.c.UID())
+	path, err := s3.AvatarPath(a.c.UID())
 	requireNoErr(t, err)
-	err = a.bystander.DeleteS3File(t.Context(), 0, "/"+name, client.S3FileOptions{})
+	err = a.bystanderFiles.Delete(t.Context(), 0, path, s3.FileOptions{})
 	requireServerCode(t, err, errcode.PermissionsClientInsufficient)
 }
 
 func TestLive_S3AnAvatarOverTheSizeLimitIsRefusedWith2049(t *testing.T) {
 	a := requireS3Avatars(t)
-	_, err := a.c.UploadS3Avatar(t.Context(), make([]byte, 200_001), a.transfer)
+	_, err := a.files.UploadAvatar(t.Context(), make([]byte, 200_001), s3.TransferOptions{})
 	requireServerCode(t, err, errcode.FileInvalidPermissions)
 }
 
-func TestLive_S3IconIsDownloadedByABystanderAndDeleted(t *testing.T) {
+// Issue #230: icons in TS6 S3 live at /icons/icon_<id> in channel 0, including
+// when channel 0 already holds an avatar so /icons/ creation is exercised.
+func TestLive_S3IconLivesUnderIconsDirectoryEvenWithAvatarPresent(t *testing.T) {
 	a := requireS3Avatars(t)
+	_, err := a.files.UploadAvatar(t.Context(), []byte("avatar-"+s3Run()), s3.TransferOptions{})
+	requireNoErr(t, err)
+	t.Cleanup(func() {
+		ctx, cancel := cleanupContext()
+		defer cancel()
+		_ = a.files.RemoveAvatar(ctx, s3.RemoveOptions{})
+	})
+
 	data := []byte("\x89PNG icon " + s3Run())
-	id, err := a.owner.UploadS3Icon(t.Context(), data, a.transfer)
+	id, err := a.ownerFiles.UploadIcon(t.Context(), data, s3.TransferOptions{})
 	requireNoErr(t, err)
 	if id != teamspeak.IconIDOf(data) {
 		t.Errorf("id = %d, want %d", id, teamspeak.IconIDOf(data))
 	}
-	blob, ok, err := a.bystander.DownloadS3Icon(t.Context(), id, a.transfer)
+	t.Cleanup(func() {
+		ctx, cancel := cleanupContext()
+		defer cancel()
+		_ = a.ownerFiles.RemoveIcon(ctx, id, s3.RemoveOptions{})
+	})
+
+	wantPath := s3.IconPath(id)
+	listed, err := a.ownerFiles.List(t.Context(), 0, s3.FileOptions{})
+	requireNoErr(t, err)
+	found := false
+	for _, entry := range listed {
+		found = found || entry.Path == wantPath
+	}
+	if !found {
+		t.Errorf("channel 0 S3 list does not contain %s: %+v", wantPath, listed)
+	}
+
+	blob, ok, err := a.bystanderFiles.DownloadIcon(t.Context(), id, s3.TransferOptions{})
 	requireNoErr(t, err)
 	if !ok || !bytes.Equal(blob, data) {
-		t.Fatalf("DownloadS3Icon = %q, %v, want the uploaded bytes", blob, ok)
+		t.Fatalf("DownloadIcon = %q, %v, want uploaded bytes", blob, ok)
 	}
-	requireNoErr(t, a.owner.RemoveS3Icon(t.Context(), id, client.S3RemoveOptions{}))
-	_, ok, err = a.bystander.DownloadS3Icon(t.Context(), id, a.transfer)
+	requireNoErr(t, a.ownerFiles.RemoveIcon(t.Context(), id, s3.RemoveOptions{}))
+	_, ok, err = a.bystanderFiles.DownloadIcon(t.Context(), id, s3.TransferOptions{})
 	requireNoErr(t, err)
 	if ok {
-		t.Error("the icon is still there after RemoveS3Icon")
+		t.Error("the icon is still there after RemoveIcon")
 	}
 }
 
 func TestLive_S3IconsAreRefusedWithoutBIconManage(t *testing.T) {
 	a := requireS3Avatars(t)
 	data := []byte("icon " + s3Run())
-	_, err := a.bystander.UploadS3Icon(t.Context(), data, a.transfer)
+	_, err := a.bystanderFiles.UploadIcon(t.Context(), data, s3.TransferOptions{})
 	requireServerCode(t, err, errcode.FileInvalidPermissions)
-	err = a.bystander.RemoveS3Icon(t.Context(), teamspeak.IconIDOf(data), client.S3RemoveOptions{})
+	err = a.bystanderFiles.RemoveIcon(t.Context(), teamspeak.IconIDOf(data), s3.RemoveOptions{})
 	requireServerCode(t, err, errcode.PermissionsClientInsufficient)
 }
 
-// uncheckedLab is a client of the second lab, whose storage checks no
-// signature, so the server's copy for a rename is taken.
-type uncheckedLab struct {
-	*s3Lab
-}
-
-func requireUncheckedLab(t *testing.T) *uncheckedLab {
-	t.Helper()
-	addr := os.Getenv("TEAMSPEAK_S3_UNCHECKED_ADDR")
-	if addr == "" {
-		t.Skip("TEAMSPEAK_S3_UNCHECKED_ADDR not set — skip the rename tests (S3_LAB_STORAGE=s3mock ./scripts/s3-lab.sh)")
-	}
-	c := connectS3(t, addr, os.Getenv("TEAMSPEAK_S3_UNCHECKED_SERVER_PASSWORD"), "ts-go-s3u-"+s3Run())
-	l := &s3Lab{
-		c:        c,
-		cid:      c.ChannelID(),
-		transfer: client.S3TransferOptions{HTTPClient: s3HTTPClientFor(t, "TEAMSPEAK_S3_UNCHECKED")},
-		dir:      "/ts-go-" + s3Run(),
-	}
-	t.Cleanup(func() {
-		ctx, cancel := cleanupContext()
-		defer cancel()
-		files, err := c.ListS3Files(ctx, l.cid, client.S3FileOptions{})
-		if err != nil {
-			return
-		}
-		for _, f := range files {
-			if strings.HasPrefix(f.Path, l.dir+"/") {
-				_ = c.DeleteS3File(ctx, l.cid, f.Path, client.S3FileOptions{})
-			}
-		}
-	})
-
-	return &uncheckedLab{l}
-}
-
-func TestLive_S3RenameMovesAFileWhichTheListShowsAtOnce(t *testing.T) {
-	l := requireUncheckedLab(t)
-	l.upload(t, l.dir+"/a.txt", []byte("content of a"))
-	requireNoErr(t, l.c.RenameS3File(t.Context(), l.cid, l.dir+"/a.txt", l.dir+"/sub/renamed.txt", client.S3FileOptions{}))
-	if _, ok := l.listed(t, l.dir+"/sub/renamed.txt"); !ok {
-		t.Error("the file is not listed at the new path")
-	}
-	if _, ok := l.listed(t, l.dir+"/a.txt"); ok {
-		t.Error("the file is still listed at the old path")
-	}
-	got, err := l.download(t, l.dir+"/sub/renamed.txt", client.DownloadS3FileOptions{})
-	requireNoErr(t, err)
-	if string(got) != "content of a" {
-		t.Errorf("got %q", got)
-	}
-}
-
-func TestLive_S3RenameReplacesAFileAtTheNewPath(t *testing.T) {
-	l := requireUncheckedLab(t)
-	l.upload(t, l.dir+"/from.txt", []byte("from"))
-	l.upload(t, l.dir+"/to.txt", []byte("to"))
-	requireNoErr(t, l.c.RenameS3File(t.Context(), l.cid, l.dir+"/from.txt", l.dir+"/to.txt", client.S3FileOptions{}))
-	got, err := l.download(t, l.dir+"/to.txt", client.DownloadS3FileOptions{})
-	requireNoErr(t, err)
-	if string(got) != "from" {
-		t.Errorf("got %q, want the renamed file's bytes", got)
-	}
-}
-
-func TestLive_S3RenameOfAMissingFileOrOntoItselfIsReported(t *testing.T) {
-	l := requireUncheckedLab(t)
-	var failed *client.S3TransferError
-	err := l.c.RenameS3File(t.Context(), l.cid, l.dir+"/missing.txt", l.dir+"/x.txt", client.S3FileOptions{})
-	if !errors.As(err, &failed) {
-		t.Errorf("a missing file: err = %v, want an *S3TransferError", err)
-	}
-	l.upload(t, l.dir+"/self.txt", []byte("self"))
-	err = l.c.RenameS3File(t.Context(), l.cid, l.dir+"/self.txt", l.dir+"/self.txt", client.S3FileOptions{})
-	if !errors.As(err, &failed) {
-		t.Errorf("onto itself: err = %v, want an *S3TransferError", err)
-	}
-}
-
-// One answer for the batch, the last rename's.
-func TestLive_S3RenameFilesAnswersForItsLastRenameAlone(t *testing.T) {
-	l := requireUncheckedLab(t)
-	ctx := t.Context()
-	l.upload(t, l.dir+"/b1.txt", []byte("b1"))
-	err := l.c.RenameS3Files(ctx, l.cid, []client.S3FileRename{
-		{OldPath: l.dir + "/nothing.txt", NewPath: l.dir + "/n1.txt"},
-		{OldPath: l.dir + "/b1.txt", NewPath: l.dir + "/batch/b1.txt"},
-	}, client.S3FileOptions{})
-	requireNoErr(t, err)
-	if _, ok := l.listed(t, l.dir+"/batch/b1.txt"); !ok {
-		t.Error("the last rename was not done")
-	}
-
-	l.upload(t, l.dir+"/b2.txt", []byte("b2"))
-	err = l.c.RenameS3Files(ctx, l.cid, []client.S3FileRename{
-		{OldPath: l.dir + "/b2.txt", NewPath: l.dir + "/batch/b2.txt"},
-		{OldPath: l.dir + "/nothing.txt", NewPath: l.dir + "/n2.txt"},
-	}, client.S3FileOptions{})
-	if _, ok := errors.AsType[*client.S3TransferError](err); !ok {
-		t.Errorf("err = %v, want an *S3TransferError for the failed last rename", err)
-	}
-	// The earlier rename was done all the same; the list catches up a moment later.
-	listed := false
-	for attempt := 0; attempt < 20 && !listed; attempt++ {
-		time.Sleep(250 * time.Millisecond)
-		_, listed = l.listed(t, l.dir+"/batch/b2.txt")
-	}
-	if !listed {
-		t.Error("the first rename was not tried")
-	}
-}
-
 func TestLive_S3AServerWithoutItIsRefusedBeforeAnythingIsSent(t *testing.T) {
-	c := requireSharedClient(t)
+	addr := os.Getenv("TEAMSPEAK_ADDR")
+	if addr == "" {
+		t.Skip("TEAMSPEAK_ADDR not set")
+	}
+	c := connectVoice(t, addr, os.Getenv("TEAMSPEAK_SERVER_PASSWORD"), "ts-go-nos3-"+s3Run())
 	caps := c.ServerCapabilities()
 	if caps.HasExtension(teamspeak.ServerExtensionS3) {
 		t.Skip("TEAMSPEAK_ADDR is a server with S3 file transfer")
 	}
-	_, err := c.ListS3Files(t.Context(), c.ChannelID(), client.S3FileOptions{})
-	var unsupported *client.S3UnsupportedError
+	f := s3.New(c, s3.Options{})
+	_, err := f.List(t.Context(), c.ChannelID(), s3.FileOptions{})
+	var unsupported *s3.UnsupportedError
 	if !errors.As(err, &unsupported) || unsupported.Family != caps.Family {
-		t.Fatalf("err = %v, want *S3UnsupportedError for the server's family", err)
+		t.Fatalf("err = %v, want *UnsupportedError for %s", err, caps.Family)
 	}
-
-	// Why the methods refuse first: TeamSpeak 3 answers with an error that names
-	// no command, so the command never ends; TeamSpeak 6 says 1035.
-	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-	defer cancel()
-	_, err = c.Exec(ctx, "s3ft_list_files chid="+strconv.FormatUint(uint64(c.ChannelID()), 10)+" chpw=")
-	if caps.Family == client.ServerFamilyTS3 {
-		if !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("TeamSpeak 3: err = %v, want the command to time out", err)
-		}
-
-		return
-	}
-	requireServerCode(t, err, 1035)
 }

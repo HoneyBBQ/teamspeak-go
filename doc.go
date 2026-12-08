@@ -16,10 +16,14 @@
 // # Packages
 //
 //   - [client] is the voice client: session, events, voice, reconnection and
-//     file transfers.
-//   - serverquery runs the same commands over ServerQuery, on raw TCP, SSH or
-//     WebQuery.
-//   - stream does the signalling of TeamSpeak 6 screen share.
+//     the live server view.
+//   - [classic] (`file/classic`) is classic TCP file transfer (port 30033),
+//     avatars and icons, shared by voice and ServerQuery clients.
+//   - [s3] (`file/s3`, experimental) is TeamSpeak 6 S3 file transfer over
+//     presigned HTTPS URLs.
+//   - serverquery (experimental) runs the same commands over ServerQuery, on
+//     raw TCP, SSH or WebQuery.
+//   - stream (experimental) does the signalling of TeamSpeak 6 screen share.
 //   - identity creates, stores and inspects identities; versions lists the
 //     client versions a server accepts.
 //   - errcode, perm, notify, prop and commands hold the server's constants and
@@ -38,6 +42,8 @@
 //   - [compatibility]: supported Go versions, differences from teamspeak-js
 //
 // [client]: https://pkg.go.dev/github.com/honeybbq/teamspeak-go/client
+// [classic]: https://pkg.go.dev/github.com/honeybbq/teamspeak-go/file/classic
+// [s3]: https://pkg.go.dev/github.com/honeybbq/teamspeak-go/file/s3
 // [the guide]: https://github.com/honeybbq/teamspeak-go/blob/main/docs/guide.md
 // [the configuration]: https://github.com/honeybbq/teamspeak-go/blob/main/docs/configuration.md
 // [streams]: https://github.com/honeybbq/teamspeak-go/blob/main/docs/streams.md
