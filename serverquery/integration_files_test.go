@@ -19,6 +19,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 	"github.com/honeybbq/teamspeak-go/perm"
 	"github.com/honeybbq/teamspeak-go/prop"
 	"github.com/honeybbq/teamspeak-go/serverquery"
@@ -53,14 +54,14 @@ func skipOutOfScope(t *testing.T, err error, what string) {
 // with nothing in it is answered with an error on one generation and an empty
 // list on the other, and both read as no files.
 func fileNames(
-	ctx context.Context, t *testing.T, c *serverquery.Client, cid teamspeak.ChannelID, dir string,
-) map[string]teamspeak.FileEntry {
+	ctx context.Context, t *testing.T, ft *classic.Files, cid teamspeak.ChannelID, dir string,
+) map[string]classic.Entry {
 	t.Helper()
-	files, err := c.ListFiles(ctx, cid, dir, teamspeak.FileOptions{})
+	files, err := ft.List(ctx, cid, dir, classic.FileOptions{})
 	if err != nil && !errors.Is(err, errcode.DatabaseEmptyResult) && !errors.Is(err, errcode.FileNotFound) {
-		t.Fatalf("ListFiles(%s): %v", dir, err)
+		t.Fatalf("List(%s): %v", dir, err)
 	}
-	out := make(map[string]teamspeak.FileEntry, len(files))
+	out := make(map[string]classic.Entry, len(files))
 	for _, f := range files {
 		out[f.Name] = f
 	}
@@ -76,26 +77,27 @@ func TestQueryFiles_DirectoryAndRename(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, _ string) {
 		ctx := adminCtx(t)
 		cid := scratchChannel(t, c, "ts-go-files-")
+		ft := classic.New(c, classic.Options{})
 
 		// The server does not make the parents on the way: a path whose parent
 		// is missing is refused with 2052, file input/output error (measured
 		// on TeamSpeak 3 and 6).
-		err := c.CreateDirectory(ctx, cid, "/docs/inner", teamspeak.FileOptions{})
+		err := ft.CreateDirectory(ctx, cid, "/docs/inner", classic.FileOptions{})
 		skipOutOfScope(t, err, "CreateDirectory")
 		skipUnlessAllowed(t, err, "CreateDirectory")
 		if code := serverCode(err); code != 2052 {
 			t.Errorf("CreateDirectory under a missing parent: %v, want code 2052", err)
 		}
-		err = c.CreateDirectory(ctx, cid, "/docs", teamspeak.FileOptions{})
+		err = ft.CreateDirectory(ctx, cid, "/docs", classic.FileOptions{})
 		if err != nil {
 			t.Fatalf("CreateDirectory: %v", err)
 		}
-		err = c.CreateDirectory(ctx, cid, "/docs/inner", teamspeak.FileOptions{})
+		err = ft.CreateDirectory(ctx, cid, "/docs/inner", classic.FileOptions{})
 		if err != nil {
 			t.Fatalf("CreateDirectory under it: %v", err)
 		}
 		cleanup(t, "the files", func(ctx context.Context) error {
-			delErr := c.DeleteFile(ctx, cid, []string{"/docs", "/notes"}, teamspeak.FileOptions{})
+			delErr := ft.Delete(ctx, cid, []string{"/docs", "/notes"}, classic.FileOptions{})
 			if delErr != nil && !errors.Is(delErr, errcode.FileNotFound) && !errors.Is(delErr, errcode.FileInvalidPath) &&
 				serverCode(delErr) != 5120 {
 				return delErr
@@ -104,20 +106,20 @@ func TestQueryFiles_DirectoryAndRename(t *testing.T) {
 			return nil
 		})
 
-		top := fileNames(ctx, t, c, cid, "/")
+		top := fileNames(ctx, t, ft, cid, "/")
 		if d, ok := top["docs"]; !ok || !d.IsDirectory {
 			t.Fatalf("the channel's top = %+v, want the directory docs", top)
 		}
-		if d, ok := fileNames(ctx, t, c, cid, "/docs")["inner"]; !ok || !d.IsDirectory {
-			t.Errorf("/docs = %+v, want the directory inner", fileNames(ctx, t, c, cid, "/docs"))
+		if d, ok := fileNames(ctx, t, ft, cid, "/docs")["inner"]; !ok || !d.IsDirectory {
+			t.Errorf("/docs = %+v, want the directory inner", fileNames(ctx, t, ft, cid, "/docs"))
 		}
 
-		uploadFile(ctx, t, c, cid, "/docs/a.txt", []byte("hello"))
+		uploadFile(ctx, t, ft, c.RemoteHost(), cid, "/docs/a.txt", []byte("hello"))
 		// The listing shows the size once the server has finished writing the
 		// file, a moment after the upload connection closes.
-		var inDocs map[string]teamspeak.FileEntry
+		var inDocs map[string]classic.Entry
 		for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			inDocs = fileNames(ctx, t, c, cid, "/docs")
+			inDocs = fileNames(ctx, t, ft, cid, "/docs")
 			if inDocs["a.txt"].Size == 5 || time.Now().After(deadline) {
 				break
 			}
@@ -126,11 +128,11 @@ func TestQueryFiles_DirectoryAndRename(t *testing.T) {
 			t.Errorf("/docs = %+v, want a.txt of 5 bytes", inDocs)
 		}
 
-		err = c.RenameFile(ctx, cid, "/docs/a.txt", "/docs/b.txt", teamspeak.FileRenameOptions{})
+		err = ft.Rename(ctx, cid, "/docs/a.txt", "/docs/b.txt", classic.RenameOptions{})
 		if err != nil {
-			t.Fatalf("RenameFile within a directory: %v", err)
+			t.Fatalf("Rename within a directory: %v", err)
 		}
-		inDocs = fileNames(ctx, t, c, cid, "/docs")
+		inDocs = fileNames(ctx, t, ft, cid, "/docs")
 		if _, old := inDocs["a.txt"]; old {
 			t.Errorf("/docs = %+v, want a.txt gone after the rename", inDocs)
 		}
@@ -138,43 +140,39 @@ func TestQueryFiles_DirectoryAndRename(t *testing.T) {
 			t.Errorf("/docs = %+v, want b.txt", inDocs)
 		}
 
-		err = c.RenameFile(ctx, cid, "/docs/b.txt", "/notes", teamspeak.FileRenameOptions{})
+		err = ft.Rename(ctx, cid, "/docs/b.txt", "/notes", classic.RenameOptions{})
 		if err != nil {
-			t.Fatalf("RenameFile to the top: %v", err)
+			t.Fatalf("Rename to the top: %v", err)
 		}
-		top = fileNames(ctx, t, c, cid, "/")
+		top = fileNames(ctx, t, ft, cid, "/")
 		if f, ok := top["notes"]; !ok || f.Size != 5 {
 			t.Errorf("the channel's top = %+v, want notes of 5 bytes", top)
 		}
 
-		err = c.DeleteFile(ctx, cid, []string{"/docs", "/notes"}, teamspeak.FileOptions{})
+		err = ft.Delete(ctx, cid, []string{"/docs", "/notes"}, classic.FileOptions{})
 		if err != nil {
-			t.Fatalf("DeleteFile: %v", err)
+			t.Fatalf("Delete: %v", err)
 		}
-		left := fileNames(ctx, t, c, cid, "/")
+		left := fileNames(ctx, t, ft, cid, "/")
 		if len(left) != 0 {
 			t.Errorf("after the deletes the channel's top = %+v, want empty", left)
 		}
 	})
 }
 
-// transferHost is where the file-transfer port is dialled: the query
-// connection's own server, which the tests reach on the loopback address.
-const transferHost = "127.0.0.1"
-
 // uploadFile sends data to path in a channel's file area over the transfer
 // port.
 func uploadFile(
-	ctx context.Context, t *testing.T, c *serverquery.Client, cid teamspeak.ChannelID, path string, data []byte,
+	ctx context.Context, t *testing.T, ft *classic.Files, host string, cid teamspeak.ChannelID, path string, data []byte,
 ) {
 	t.Helper()
-	info, err := c.InitFileUpload(ctx, cid, path, uint64(len(data)), teamspeak.FileUploadOptions{Overwrite: true})
+	info, err := ft.InitUpload(ctx, cid, path, uint64(len(data)), classic.InitUploadOptions{Overwrite: true})
 	if err != nil {
-		t.Fatalf("InitFileUpload %s: %v", path, err)
+		t.Fatalf("InitUpload %s: %v", path, err)
 	}
-	err = teamspeak.UploadFileData(ctx, transferHost, info, bytes.NewReader(data), teamspeak.FileTransferOptions{})
+	err = classic.UploadData(ctx, host, info, bytes.NewReader(data), classic.TransferOptions{})
 	if err != nil {
-		t.Fatalf("UploadFileData %s: %v", path, err)
+		t.Fatalf("UploadData %s: %v", path, err)
 	}
 }
 
@@ -187,9 +185,10 @@ func TestQueryFiles_ActiveTransferStopped(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, _ string) {
 		ctx := adminCtx(t)
 		cid := scratchChannel(t, c, "ts-go-ftstop-")
+		ft := classic.New(c, classic.Options{})
 		const path = "/held.bin"
 		cleanup(t, "the partial file", func(ctx context.Context) error {
-			delErr := c.DeleteFile(ctx, cid, []string{path}, teamspeak.FileOptions{})
+			delErr := ft.Delete(ctx, cid, []string{path}, classic.FileOptions{})
 			if delErr != nil && !errors.Is(delErr, errcode.FileNotFound) && !errors.Is(delErr, errcode.FileInvalidPath) &&
 				serverCode(delErr) != 5120 {
 				return delErr
@@ -198,24 +197,23 @@ func TestQueryFiles_ActiveTransferStopped(t *testing.T) {
 			return nil
 		})
 
-		idle, err := c.ListActiveTransfers(ctx)
-		skipOutOfScope(t, err, "ListActiveTransfers")
+		idle, err := ft.ListActive(ctx)
+		skipOutOfScope(t, err, "ListActive")
 		if err != nil && !errors.Is(err, errcode.DatabaseEmptyResult) {
-			t.Fatalf("ListActiveTransfers with none running: %v", err)
+			t.Fatalf("ListActive with none running: %v", err)
 		}
 		if len(idle) != 0 {
-			t.Fatalf("ListActiveTransfers = %+v before the test started one", idle)
+			t.Fatalf("ListActive = %+v before the test started one", idle)
 		}
 
 		const announced = 1 << 20
-		info, err := c.InitFileUpload(ctx, cid, path, announced, teamspeak.FileUploadOptions{Overwrite: true})
+		info, err := ft.InitUpload(ctx, cid, path, announced, classic.InitUploadOptions{Overwrite: true})
 		if err != nil {
-			t.Fatalf("InitFileUpload: %v", err)
+			t.Fatalf("InitUpload: %v", err)
 		}
-		conn, err := teamspeak.DialFileTransfer(ctx, transferHost, info.Port, info.FileTransferKey,
-			teamspeak.FileTransferOptions{})
+		conn, err := classic.Dial(ctx, c.RemoteHost(), info.Port, info.FileTransferKey, classic.TransferOptions{})
 		if err != nil {
-			t.Fatalf("DialFileTransfer: %v", err)
+			t.Fatalf("Dial: %v", err)
 		}
 		t.Cleanup(func() { _ = conn.Close() })
 		sent := bytes.Repeat([]byte("x"), 1000)
@@ -224,7 +222,7 @@ func TestQueryFiles_ActiveTransferStopped(t *testing.T) {
 			t.Fatalf("writing part of the file: %v", err)
 		}
 
-		running := waitForTransfer(ctx, t, c, info.ServerFileTransferID, true)
+		running := waitForTransfer(ctx, t, ft, info.ServerFileTransferID, true)
 		t.Logf("the running transfer: %+v", running)
 		if running.Size != announced || running.Name != "held.bin" {
 			t.Errorf("the running transfer = %+v, want held.bin of %d bytes", running, announced)
@@ -233,22 +231,22 @@ func TestQueryFiles_ActiveTransferStopped(t *testing.T) {
 			t.Errorf("SizeDone %d is past the announced size", running.SizeDone)
 		}
 
-		err = c.StopFileTransfer(ctx, info.ServerFileTransferID, teamspeak.FileTransferStopOptions{RemovePartialFile: true})
+		err = ft.Stop(ctx, info.ServerFileTransferID, classic.StopOptions{RemovePartialFile: true})
 		if err != nil {
-			t.Fatalf("StopFileTransfer: %v", err)
+			t.Fatalf("Stop: %v", err)
 		}
-		waitForTransfer(ctx, t, c, info.ServerFileTransferID, false)
+		waitForTransfer(ctx, t, ft, info.ServerFileTransferID, false)
 
 		// The server closed its side: a read on the held connection ends.
 		_ = conn.SetReadDeadline(time.Now().Add(10 * time.Second))
 		_, err = conn.Read(make([]byte, 1))
 		var netErr net.Error
 		if err == nil || (errors.As(err, &netErr) && netErr.Timeout()) {
-			t.Errorf("the held connection after StopFileTransfer: read = %v, want it closed", err)
+			t.Errorf("the held connection after Stop: read = %v, want it closed", err)
 		} else if !errors.Is(err, io.EOF) {
 			t.Logf("the held connection ended with %v", err)
 		}
-		left := fileNames(ctx, t, c, cid, "/")
+		left := fileNames(ctx, t, ft, cid, "/")
 		if _, ok := left["held.bin"]; ok {
 			t.Errorf("the partial file is still there after a stop that removes it: %+v", left)
 		}
@@ -258,23 +256,23 @@ func TestQueryFiles_ActiveTransferStopped(t *testing.T) {
 // waitForTransfer polls the active transfers until the one with id is in the
 // list (present) or out of it, and returns it for the first case.
 func waitForTransfer(
-	ctx context.Context, t *testing.T, c *serverquery.Client, id teamspeak.ServerFileTransferID, present bool,
-) teamspeak.ActiveTransfer {
+	ctx context.Context, t *testing.T, ft *classic.Files, id classic.ServerTransferID, present bool,
+) classic.ActiveTransfer {
 	t.Helper()
 	deadline := time.Now().Add(15 * time.Second)
 	for {
-		list, err := c.ListActiveTransfers(ctx)
-		skipOutOfScope(t, err, "ListActiveTransfers")
+		list, err := ft.ListActive(ctx)
+		skipOutOfScope(t, err, "ListActive")
 		if err != nil && !errors.Is(err, errcode.DatabaseEmptyResult) {
-			t.Fatalf("ListActiveTransfers: %v", err)
+			t.Fatalf("ListActive: %v", err)
 		}
-		i := slices.IndexFunc(list, func(a teamspeak.ActiveTransfer) bool { return a.ServerFileTransferID == id })
+		i := slices.IndexFunc(list, func(a classic.ActiveTransfer) bool { return a.ServerFileTransferID == id })
 		if (i >= 0) == present {
 			if present {
 				return list[i]
 			}
 
-			return teamspeak.ActiveTransfer{}
+			return classic.ActiveTransfer{}
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("transfer %d: wanted present=%t, still not so after 15s: %+v", id, present, list)

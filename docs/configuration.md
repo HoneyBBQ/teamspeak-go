@@ -203,8 +203,8 @@ version fails to connect on a server that has raised it. `New` returns
 ## Tracing
 
 `WithTrace` reports the milestones of a client's connection attempts and its
-session, and `FileTransferOptions.Trace` those of one file transfer. Every hook
-is optional.
+session, and `classic.TransferOptions.Trace` those of a classic file transfer.
+Every hook is optional.
 
 ```go
 c, err := client.New(id, "ts.example.com", "Bot",
@@ -262,18 +262,18 @@ The rules for a hook:
 
 The client copies the `Trace` in `New`, so changing it afterwards has no effect.
 
-A file transfer reports `DialStart`, `DialDone`, `Progress` (at most once per
-64 KiB, and once more at the end with the final count) and then `Done` or
-`Failed`, which says whether it failed while dialling or while transferring. The
-transfer key is never in any of them. These hooks run on the goroutine that
-called `UploadFileData` or `DownloadFileData`, and a panic in one is not
+A classic file transfer reports `DialStart`, `DialDone`, `Progress` (at most
+once per 64 KiB, and once more at the end with the final count) and then `Done`
+or `Failed`, which says whether it failed while dialling or while transferring.
+The transfer key is never in any of them. These hooks run on the goroutine that
+called `classic.UploadData` or `classic.DownloadData`, and a panic in one is not
 recovered: it reaches your code, after the connection is closed.
 
 ```go
-err := teamspeak.UploadFileData(ctx, host, upload, file, teamspeak.FileTransferOptions{
-	Trace: &teamspeak.FileTransferTrace{
-		Progress: func(i teamspeak.FileTransferProgressInfo) { bar.Set(i.Bytes) },
-		Failed:   func(i teamspeak.FileTransferFailedInfo) { slog.Warn("upload", "stage", i.Stage, "err", i.Err) },
+err := classic.UploadData(ctx, c.RemoteHost(), upload, file, classic.TransferOptions{
+	Trace: &classic.Trace{
+		Progress: func(i classic.ProgressInfo) { bar.Set(i.Bytes) },
+		Failed:   func(i classic.FailedInfo) { slog.Warn("upload", "stage", i.Stage, "err", i.Err) },
 	},
 })
 ```

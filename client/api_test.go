@@ -1,16 +1,21 @@
 package client
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/commands"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/wire"
 )
 
 var errCaptured = errors.New("captured")
@@ -64,13 +69,14 @@ func TestFileTransfer_HashesChannelPassword(t *testing.T) {
 	want := "cpw=" + strings.ReplaceAll(prepareClientPassword("hunter2"), "/", `\/`)
 
 	upload := captureCommand(t, func(c *Client) error {
-		opts := teamspeak.FileUploadOptions{Password: "hunter2", Overwrite: true}
-		_, err := c.InitFileUpload(t.Context(), 7, "/a.txt", 4, opts)
+		opts := classic.InitUploadOptions{Password: "hunter2", Overwrite: true}
+		_, err := classic.New(c, classic.Options{}).InitUpload(t.Context(), 7, "/a.txt", 4, opts)
 
 		return err
 	})
 	download := captureCommand(t, func(c *Client) error {
-		_, err := c.InitFileDownload(t.Context(), 7, "/a.txt", teamspeak.FileDownloadOptions{Password: "hunter2"})
+		_, err := classic.New(c, classic.Options{}).InitDownload(t.Context(), 7, "/a.txt",
+			classic.InitDownloadOptions{Password: "hunter2"})
 
 		return err
 	})
@@ -78,6 +84,101 @@ func TestFileTransfer_HashesChannelPassword(t *testing.T) {
 		if !strings.Contains(sent, want) {
 			t.Errorf("%s = %q, want it to contain %q", name, sent, want)
 		}
+	}
+}
+
+func TestSetQueryLogin(t *testing.T) {
+	c := newTestClient(t)
+	var sent string
+	c.wireHook = func(line string) error {
+		sent = line
+		rc := wire.ParseCommand(line).Params["return_code"]
+		c.handleCommand(c.handler, "notifyclientserverqueryloginpassword client_login_password=jD0xrrLY")
+		c.handleCommand(c.handler, "error id=0 msg=ok return_code="+rc)
+
+		return nil
+	}
+	got, err := c.SetQueryLogin(t.Context(), "ctwsrv2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(sent, "clientsetserverquerylogin client_login_name=ctwsrv2 ") {
+		t.Errorf("sent = %q", sent)
+	}
+	if got != (QueryLoginCreated{Name: "ctwsrv2", Password: "jD0xrrLY"}) {
+		t.Errorf("got = %+v", got)
+	}
+
+	// Empty answer returns ErrNoData.
+	c.wireHook = func(line string) error {
+		rc := wire.ParseCommand(line).Params["return_code"]
+		c.handleCommand(c.handler, "error id=0 msg=ok return_code="+rc)
+
+		return nil
+	}
+	_, err = c.SetQueryLogin(t.Context(), "empty")
+	if !errors.Is(err, teamspeak.ErrNoData) {
+		t.Errorf("empty answer err = %v, want ErrNoData", err)
+	}
+}
+
+func TestQueryLoginCreated_SecretRedaction(t *testing.T) {
+	got := QueryLoginCreated{Name: "ctwsrv2", Password: "jD0xrrLY"}
+	// Secret redaction in fmt and slog, preserved in json.Marshal.
+	for _, verb := range []string{"%v", "%+v", "%#v", "%s"} {
+		if out := fmt.Sprintf(verb, got); strings.Contains(out, "jD0xrrLY") || !strings.Contains(out, "redacted") {
+			t.Errorf("fmt %s = %q", verb, out)
+		}
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("login", "v", got)
+	if out := buf.String(); strings.Contains(out, "jD0xrrLY") || !strings.Contains(out, "redacted") {
+		t.Errorf("slog json = %q", out)
+	}
+	raw, err := json.Marshal(any(got))
+	if err != nil || !strings.Contains(string(raw), "jD0xrrLY") {
+		t.Errorf("json.Marshal = %q, %v", raw, err)
+	}
+}
+
+func TestAddressAndRemoteHost(t *testing.T) {
+	id, err := identity.Parse(testClientIdentity)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := New(id, "voice.alias.example:9987", "bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Address() != "voice.alias.example:9987" {
+		t.Errorf("Address() = %q", c.Address())
+	}
+	if c.RemoteHost() != "" {
+		t.Errorf("RemoteHost() before connect = %q, want empty", c.RemoteHost())
+	}
+
+	// Simulate handshake completion after SRV resolution to an IPv6 target.
+	c2 := connecting(t)
+	c2.addr = "voice.alias.example:9987"
+	c2.mu.Lock()
+	c2.attempt.target = "[2001:db8::42]:10099"
+	c2.mu.Unlock()
+	c2.handleCommand(c2.handler, "initserver aclid=3 virtualserver_name=Lab")
+
+	if c2.Address() != "voice.alias.example:9987" {
+		t.Errorf("Address() changed to %q", c2.Address())
+	}
+	if got := c2.RemoteHost(); got != "2001:db8::42" {
+		t.Errorf("RemoteHost() = %q, want bare IPv6 2001:db8::42", got)
+	}
+
+	// Disconnecting clears RemoteHost while preserving Address.
+	c2.handleConnectionClosed(c2.handler, nil)
+	if got := c2.RemoteHost(); got != "" {
+		t.Errorf("RemoteHost() after disconnect = %q, want empty", got)
+	}
+	if c2.Address() != "voice.alias.example:9987" {
+		t.Errorf("Address() after disconnect = %q", c2.Address())
 	}
 }
 

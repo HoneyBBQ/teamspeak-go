@@ -13,7 +13,6 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 // FuzzParseSignal feeds the signalling parser what a stranger could relay. It
@@ -176,8 +175,8 @@ func playScript(t *testing.T, script []byte) {
 		}
 	}
 	names := []string{
-		notify.StreamStarted, notify.StreamInfo, notify.StreamStopped, notify.JoinStreamRequest,
-		notify.RespondJoinStreamRequest, notify.StreamSignaling, notify.StreamClientJoined, notify.StreamClientLeft,
+		NotifyStreamStarted, NotifyStreamInfo, NotifyStreamStopped, NotifyJoinStreamRequest,
+		NotifyRespondJoinStreamRequest, NotifyStreamSignaling, NotifyStreamClientJoined, NotifyStreamClientLeft,
 	}
 	var requests collector[*JoinRequest]
 	s.OnError(func(error) {})

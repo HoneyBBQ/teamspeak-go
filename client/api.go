@@ -238,7 +238,31 @@ func (c *Client) ServerCapabilities() ServerCapabilities {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	return c.capabilities.clone()
+	return cloneCapabilities(c.capabilities)
+}
+
+// Address returns the server address passed to [New], unchanged by SRV, TSDNS
+// or nickname resolution.
+func (c *Client) Address() string {
+	return c.addr
+}
+
+// RemoteHost returns the resolved bare host of the active connection (without
+// port or IPv6 square brackets), or "" when the client is not connected.
+//
+// After SRV, TSDNS or nickname discovery, RemoteHost names the actual peer
+// host that the voice connection reached, whereas [Client.Address] keeps the
+// original configured address. Classic file transfers (package file/classic)
+// read RemoteHost to dial the peer's file transfer port.
+func (c *Client) RemoteHost() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if c.status != StatusConnected {
+		return ""
+	}
+
+	return c.remoteHost
 }
 
 // UID returns our own client_unique_identifier, hashed with the

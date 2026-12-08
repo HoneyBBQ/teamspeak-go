@@ -20,8 +20,6 @@ const CodecOpusVoice Codec = 4
 const CodecSpeexNarrowband Codec = 0
 const CodecSpeexUltraWideband Codec = 2
 const CodecSpeexWideband Codec = 1
-const FileTransferStageDial FileTransferStage = "dial"
-const FileTransferStageTransfer FileTransferStage = "transfer"
 const GroupAutoUpdateChannelAdmin GroupAutoUpdateType = 40
 const GroupAutoUpdateChannelGuest GroupAutoUpdateType = 10
 const GroupAutoUpdateChannelOperator GroupAutoUpdateType = 35
@@ -76,13 +74,14 @@ const StatusDisconnected Status = 0
 const TextMessageTargetChannel TextMessageTarget = 2
 const TextMessageTargetClient TextMessageTarget = 1
 const TextMessageTargetServer TextMessageTarget = 3
+const UIDSHA1 UIDAlgorithm = "sha1"
+const UIDSHA256 UIDAlgorithm = "sha256"
 const VirtualServerStatusBootingUp VirtualServerStatus = "booting up"
 const VirtualServerStatusOffline VirtualServerStatus = "offline"
 const VirtualServerStatusOnline VirtualServerStatus = "online"
 const VirtualServerStatusOnlineVirtual VirtualServerStatus = "online virtual"
 const VirtualServerStatusShuttingDown VirtualServerStatus = "shutting down"
 var ErrAlreadyConnected error
-var ErrFileTransfer error
 var ErrInvalidBackoff error
 var ErrInvalidCommand error
 var ErrInvalidUID error
@@ -91,8 +90,6 @@ var ErrNotConnected error
 var ErrServer error
 func AvatarFileName(uid UID) (string, error)
 func DefaultBackoffPolicy() BackoffPolicy
-func DialFileTransfer(ctx context.Context, host string, port uint16, key string, opts FileTransferOptions) (net.Conn, error)
-func DownloadFileData(ctx context.Context, host string, info *FileDownloadInfo, dest io.Writer, opts FileTransferOptions) error
 func FloodWait(err error) (time.Duration, bool)
 func IconFileName(id IconID) string
 func IconIDOf(data []byte) IconID
@@ -104,7 +101,7 @@ func PluginToChannel() PluginCommandTarget
 func PluginToClient(clid ClientID) PluginCommandTarget
 func PluginToServer() PluginCommandTarget
 func ServerFamilyForVersion(version string) ServerFamily
-func UploadFileData(ctx context.Context, host string, info *FileUploadInfo, data io.Reader, opts FileTransferOptions) error
+func UIDAlgorithmForVersion(version string) UIDAlgorithm
 type APIKey struct
 field APIKey.Created time.Time
 field APIKey.Expires time.Time
@@ -132,19 +129,6 @@ field APIKeyOptions.Lifetime *time.Duration
 field APIKeyOptions.Scope APIKeyScope
 field APIKeyOptions.OwnerDatabaseID ClientDBID
 type APIKeyScope string
-type ActiveTransfer struct
-field ActiveTransfer.Path string
-field ActiveTransfer.Name string
-field ActiveTransfer.Sender string
-field ActiveTransfer.Size uint64
-field ActiveTransfer.SizeDone uint64
-field ActiveTransfer.Runtime time.Duration
-field ActiveTransfer.ClientFileTransferID ClientFileTransferID
-field ActiveTransfer.ServerFileTransferID ServerFileTransferID
-field ActiveTransfer.ClientID ClientID
-field ActiveTransfer.Status int
-field ActiveTransfer.CurrentSpeed float32
-field ActiveTransfer.AverageSpeed float32
 type BackoffPolicy struct
 field BackoffPolicy.InitialDelay time.Duration
 field BackoffPolicy.MaxDelay time.Duration
@@ -552,7 +536,6 @@ field ClientEntry.Integrations *string
 field ClientEntry.UserTag *string
 field ClientEntry.IsStreaming *bool
 method (ClientEntry) Clone() ClientEntry
-type ClientFileTransferID uint16
 type ClientFindOptions struct
 field ClientFindOptions.ChannelID bool
 field ClientFindOptions.ChannelUID bool
@@ -664,7 +647,6 @@ method (*Commands) AddClientsToServerGroup(ctx context.Context, serverGroupID Se
 method (*Commands) AddComplaint(ctx context.Context, targetDBID ClientDBID, message string) error
 method (*Commands) AddLog(ctx context.Context, level LogLevel, message string) error
 method (*Commands) AddPrivilegeKey(ctx context.Context, opts PrivilegeKeyOptions) (string, error)
-method (*Commands) AddQueryLogin(ctx context.Context, name string, opts QueryLoginOptions) (QueryLoginCreated, error)
 method (*Commands) AddServerGroupPermission(ctx context.Context, serverGroupID ServerGroupID, perm Permission, value int32, opts ServerGroupPermissionOptions) error
 method (*Commands) AddServerGroupPermissionByType(ctx context.Context, groups GroupAutoUpdateType, perm Permission, value int32, opts ServerGroupPermissionOptions) error
 method (*Commands) AddServerGroupPermissions(ctx context.Context, serverGroupID ServerGroupID, perms []PermissionEntry, opts PermissionBatchOptions) error
@@ -677,7 +659,6 @@ method (*Commands) CopyChannelGroup(ctx context.Context, sourceGroupID ChannelGr
 method (*Commands) CopyServerGroup(ctx context.Context, sourceGroupID ServerGroupID, targetGroupID ServerGroupID, name string, groupType GroupType) (ServerGroupID, error)
 method (*Commands) CreateChannel(ctx context.Context, opts ChannelCreateOptions) (ChannelID, error)
 method (*Commands) CreateChannelGroup(ctx context.Context, name string, groupType GroupType) (ChannelGroupID, error)
-method (*Commands) CreateDirectory(ctx context.Context, channelID ChannelID, dirname string, opts FileOptions) error
 method (*Commands) CreateServer(ctx context.Context, name string, settings Properties) (ServerCreated, error)
 method (*Commands) CreateServerGroup(ctx context.Context, name string, groupType GroupType) (ServerGroupID, error)
 method (*Commands) CreateServerSnapshot(ctx context.Context, opts SnapshotCreateOptions) (ServerSnapshot, error)
@@ -698,10 +679,8 @@ method (*Commands) DeleteClientPermission(ctx context.Context, clientDBID Client
 method (*Commands) DeleteClientPermissions(ctx context.Context, clientDBID ClientDBID, perms []Permission) error
 method (*Commands) DeleteComplaint(ctx context.Context, targetDBID ClientDBID, fromDBID ClientDBID) error
 method (*Commands) DeleteCustomProperty(ctx context.Context, clientDBID ClientDBID, ident string) error
-method (*Commands) DeleteFile(ctx context.Context, channelID ChannelID, paths []string, opts FileOptions) error
 method (*Commands) DeleteMessage(ctx context.Context, messageID MessageID) error
 method (*Commands) DeletePrivilegeKey(ctx context.Context, token string) error
-method (*Commands) DeleteQueryLogin(ctx context.Context, clientDBID ClientDBID) error
 method (*Commands) DeleteServer(ctx context.Context, id ServerID, opts ServerDeleteOptions) error
 method (*Commands) DeleteServerGroup(ctx context.Context, serverGroupID ServerGroupID, opts GroupDeleteOptions) error
 method (*Commands) DeleteServerGroupPermission(ctx context.Context, serverGroupID ServerGroupID, perm Permission) error
@@ -710,7 +689,6 @@ method (*Commands) DeleteServerGroupPermissions(ctx context.Context, serverGroup
 method (*Commands) DeleteServerGroupPermissionsByType(ctx context.Context, groups GroupAutoUpdateType, perms []Permission) error
 method (*Commands) DeleteTempPassword(ctx context.Context, password string) error
 method (*Commands) DeployServerSnapshot(ctx context.Context, snapshot ServerSnapshot, opts SnapshotDeployOptions) ([]ChannelMapping, error)
-method (*Commands) DownloadFile(ctx context.Context, host string, channelID ChannelID, path string, opts DownloadFileOptions) ([]byte, error)
 method (*Commands) EditChannel(ctx context.Context, cid ChannelID, opts ChannelEditOptions) error
 method (*Commands) EditClient(ctx context.Context, clid ClientID, opts ClientEditOptions) error
 method (*Commands) EditClientDatabase(ctx context.Context, clientDBID ClientDBID, opts ClientDatabaseEditOptions) error
@@ -735,7 +713,6 @@ method (*Commands) GetClientProperties(ctx context.Context, clid ClientID) (Prop
 method (*Commands) GetClientUIDByID(ctx context.Context, clid ClientID) (UID, error)
 method (*Commands) GetClientUIDInfoByID(ctx context.Context, clid ClientID) (ClientUIDInfo, error)
 method (*Commands) GetConnectionInfo(ctx context.Context) (ServerConnectionInfo, error)
-method (*Commands) GetFileInfo(ctx context.Context, channelID ChannelID, path string, opts FileOptions) (FileEntry, error)
 method (*Commands) GetHostInfo(ctx context.Context) (Properties, error)
 method (*Commands) GetInstanceInfo(ctx context.Context) (Properties, error)
 method (*Commands) GetMessage(ctx context.Context, messageID MessageID) (OfflineMessage, error)
@@ -747,13 +724,10 @@ method (*Commands) GetServerGroupsByClient(ctx context.Context, clientDBID Clien
 method (*Commands) GetServerIDByPort(ctx context.Context, port uint16) (ServerID, error)
 method (*Commands) GetServerInfo(ctx context.Context) (Properties, error)
 method (*Commands) GetVersion(ctx context.Context) (ServerVersion, error)
-method (*Commands) InitFileDownload(ctx context.Context, channelID ChannelID, path string, opts FileDownloadOptions) (*FileDownloadInfo, error)
-method (*Commands) InitFileUpload(ctx context.Context, channelID ChannelID, path string, size uint64, opts FileUploadOptions) (*FileUploadInfo, error)
 method (*Commands) IterateClientDatabase(ctx context.Context, opts PagingOptions) iter.Seq2[ClientDatabaseEntry, error]
 method (*Commands) KickClient(ctx context.Context, clid ClientID, reason Reason, opts ClientKickOptions) error
 method (*Commands) KickClients(ctx context.Context, clids []ClientID, reason Reason, opts KickClientsOptions) error
 method (*Commands) ListAPIKeys(ctx context.Context, opts APIKeyListOptions) ([]APIKey, error)
-method (*Commands) ListActiveTransfers(ctx context.Context) ([]ActiveTransfer, error)
 method (*Commands) ListBans(ctx context.Context, opts BanListOptions) ([]BanEntry, error)
 method (*Commands) ListBindings(ctx context.Context, opts BindingListOptions) ([]Binding, error)
 method (*Commands) ListChannelClientPermissions(ctx context.Context, cid ChannelID, clientDBID ClientDBID, _ PermissionListOptions) ([]PermissionEntry, error)
@@ -767,12 +741,9 @@ method (*Commands) ListClientPermissions(ctx context.Context, clientDBID ClientD
 method (*Commands) ListClients(ctx context.Context, options ClientListOptions) ([]ClientEntry, error)
 method (*Commands) ListComplaints(ctx context.Context, opts ComplaintListOptions) ([]Complaint, error)
 method (*Commands) ListCustomProperties(ctx context.Context, clientDBID ClientDBID) ([]CustomProperty, error)
-method (*Commands) ListFiles(ctx context.Context, channelID ChannelID, path string, opts FileOptions) ([]FileEntry, error)
-method (*Commands) ListFilesRecursive(ctx context.Context, channelID ChannelID, path string, opts RecursiveFilesOptions) ([]FileTreeEntry, error)
 method (*Commands) ListMessages(ctx context.Context, _ MessageListOptions) ([]OfflineMessage, error)
 method (*Commands) ListPermissions(ctx context.Context) ([]PermissionInfo, error)
 method (*Commands) ListPrivilegeKeys(ctx context.Context) ([]PrivilegeKey, error)
-method (*Commands) ListQueryLogins(ctx context.Context, opts QueryLoginListOptions) ([]QueryLogin, error)
 method (*Commands) ListServerGroupClients(ctx context.Context, serverGroupID ServerGroupID, opts ServerGroupClientListOptions) ([]ServerGroupMember, error)
 method (*Commands) ListServerGroupPermissions(ctx context.Context, serverGroupID ServerGroupID, _ PermissionListOptions) ([]PermissionEntry, error)
 method (*Commands) ListServerGroups(ctx context.Context, _ ServerGroupListOptions) ([]ServerGroup, error)
@@ -782,12 +753,9 @@ method (*Commands) MoveChannel(ctx context.Context, cid ChannelID, parentID Chan
 method (*Commands) MoveClient(ctx context.Context, clid ClientID, channelID ChannelID, opts ClientMoveOptions) error
 method (*Commands) MoveClients(ctx context.Context, clids []ClientID, channelID ChannelID, opts MoveClientsOptions) error
 method (*Commands) PokeClient(ctx context.Context, clid ClientID, message string) error
-method (*Commands) RemoveAvatar(ctx context.Context) (bool, error)
 method (*Commands) RemoveClientFromServerGroup(ctx context.Context, serverGroupID ServerGroupID, clientDBID ClientDBID) error
 method (*Commands) RemoveClientsFromServerGroup(ctx context.Context, serverGroupID ServerGroupID, clientDBIDs []ClientDBID, opts ServerGroupMembersOptions) error
-method (*Commands) RemoveIcon(ctx context.Context, id IconID) error
 method (*Commands) RenameChannelGroup(ctx context.Context, channelGroupID ChannelGroupID, name string) error
-method (*Commands) RenameFile(ctx context.Context, channelID ChannelID, oldName string, newName string, opts FileRenameOptions) error
 method (*Commands) RenameServerGroup(ctx context.Context, serverGroupID ServerGroupID, name string) error
 method (*Commands) ResetPermissions(ctx context.Context) error
 method (*Commands) SendChannelMessage(ctx context.Context, message string) error
@@ -802,16 +770,13 @@ method (*Commands) SetChannelIcon(ctx context.Context, cid ChannelID, icon IconI
 method (*Commands) SetClientChannelGroup(ctx context.Context, channelGroupID ChannelGroupID, channelID ChannelID, clientDBID ClientDBID) error
 method (*Commands) SetClientIcon(ctx context.Context, cldbid ClientDBID, icon IconID) error
 method (*Commands) SetCustomProperty(ctx context.Context, clientDBID ClientDBID, ident string, value string) error
-method (*Commands) SetQueryLogin(ctx context.Context, name string) (QueryLoginCreated, error)
 method (*Commands) SetServerGroupIcon(ctx context.Context, sgid ServerGroupID, icon IconID) error
 method (*Commands) SetServerIcon(ctx context.Context, icon IconID) error
 method (*Commands) StartServer(ctx context.Context, id ServerID) error
-method (*Commands) StopFileTransfer(ctx context.Context, serverFileTransferID ServerFileTransferID, opts FileTransferStopOptions) error
 method (*Commands) StopInstance(ctx context.Context, opts InstanceStopOptions) error
 method (*Commands) StopServer(ctx context.Context, id ServerID, opts ServerStopOptions) error
 method (*Commands) UpdateClient(ctx context.Context, opts ClientUpdateOptions) error
 method (*Commands) UpdateMessageFlag(ctx context.Context, messageID MessageID, flags MessageFlags) error
-method (*Commands) UploadFile(ctx context.Context, host string, channelID ChannelID, path string, data []byte, opts UploadFileOptions) error
 method (*Commands) UsePrivilegeKey(ctx context.Context, token string) error
 method (*Commands) ViewLog(ctx context.Context, opts LogViewOptions) (LogPage, error)
 method (*Commands) WhoAmI(ctx context.Context) (WhoAmI, error)
@@ -845,90 +810,12 @@ field CustomPropertyMatch.DatabaseID ClientDBID
 type DisconnectedEvent struct
 field DisconnectedEvent.Err error
 field DisconnectedEvent.WillReconnect bool
-type DownloadFileOptions struct
-field DownloadFileOptions.Transfer FileTransferOptions
-field DownloadFileOptions.Password string
-field DownloadFileOptions.SeekPosition uint64
-field DownloadFileOptions.MaxSize uint64
 type Event interface
 sealed Event
 type Executor interface
 method (Executor) Send(ctx context.Context, req Request) ([]map[string]string, error)
 type ExecutorFunc func(ctx context.Context, req Request) ([]map[string]string, error)
 method (ExecutorFunc) Send(ctx context.Context, req Request) ([]map[string]string, error)
-type FileDownloadInfo struct
-field FileDownloadInfo.FileTransferKey string
-field FileDownloadInfo.Size uint64
-field FileDownloadInfo.SeekPosition uint64
-field FileDownloadInfo.ClientFileTransferID ClientFileTransferID
-field FileDownloadInfo.ServerFileTransferID ServerFileTransferID
-field FileDownloadInfo.Port uint16
-method (FileDownloadInfo) GoString() string
-method (FileDownloadInfo) LogValue() slog.Value
-method (FileDownloadInfo) String() string
-type FileDownloadOptions struct
-field FileDownloadOptions.Password string
-field FileDownloadOptions.SeekPosition uint64
-type FileEntry struct
-field FileEntry.Modified time.Time
-field FileEntry.Name string
-field FileEntry.Size uint64
-field FileEntry.IsDirectory bool
-type FileOptions struct
-field FileOptions.Password string
-type FileRenameOptions struct
-field FileRenameOptions.Password string
-field FileRenameOptions.TargetChannelPassword string
-field FileRenameOptions.TargetChannelID ChannelID
-type FileTransferDialDoneInfo struct
-field FileTransferDialDoneInfo.Addr string
-field FileTransferDialDoneInfo.LocalAddr string
-field FileTransferDialDoneInfo.Duration time.Duration
-type FileTransferDialStartInfo struct
-field FileTransferDialStartInfo.Addr string
-type FileTransferDialer interface
-method (FileTransferDialer) DialContext(ctx context.Context, network string, address string) (net.Conn, error)
-type FileTransferDoneInfo struct
-field FileTransferDoneInfo.Bytes int64
-field FileTransferDoneInfo.Duration time.Duration
-type FileTransferFailedInfo struct
-field FileTransferFailedInfo.Err error
-field FileTransferFailedInfo.Stage FileTransferStage
-field FileTransferFailedInfo.Bytes int64
-field FileTransferFailedInfo.Duration time.Duration
-type FileTransferOptions struct
-field FileTransferOptions.Dialer FileTransferDialer
-field FileTransferOptions.Trace *FileTransferTrace
-field FileTransferOptions.IdleTimeout time.Duration
-type FileTransferProgressInfo struct
-field FileTransferProgressInfo.Bytes int64
-field FileTransferProgressInfo.Total int64
-type FileTransferStage string
-type FileTransferStopOptions struct
-field FileTransferStopOptions.RemovePartialFile bool
-type FileTransferTrace struct
-field FileTransferTrace.DialStart func(FileTransferDialStartInfo)
-field FileTransferTrace.DialDone func(FileTransferDialDoneInfo)
-field FileTransferTrace.Progress func(FileTransferProgressInfo)
-field FileTransferTrace.Done func(FileTransferDoneInfo)
-field FileTransferTrace.Failed func(FileTransferFailedInfo)
-type FileTreeEntry struct
-embed FileTreeEntry FileEntry
-field FileTreeEntry.Path string
-type FileUploadInfo struct
-field FileUploadInfo.FileTransferKey string
-field FileUploadInfo.Size uint64
-field FileUploadInfo.SeekPosition uint64
-field FileUploadInfo.ClientFileTransferID ClientFileTransferID
-field FileUploadInfo.ServerFileTransferID ServerFileTransferID
-field FileUploadInfo.Port uint16
-method (FileUploadInfo) GoString() string
-method (FileUploadInfo) LogValue() slog.Value
-method (FileUploadInfo) String() string
-type FileUploadOptions struct
-field FileUploadOptions.Password string
-field FileUploadOptions.Overwrite bool
-field FileUploadOptions.Resume bool
 type GroupAutoUpdateType int
 method (GroupAutoUpdateType) String() string
 type GroupDeleteOptions struct
@@ -1062,36 +949,29 @@ field PrivilegeKeyOptions.CustomSet []CustomProperty
 type PrivilegeKeyType int
 method (PrivilegeKeyType) String() string
 type Properties map[string]string
-type QueryLogin struct
-field QueryLogin.Name string
-field QueryLogin.DatabaseID ClientDBID
-field QueryLogin.ServerID ServerID
-type QueryLoginCreated struct
-embed QueryLoginCreated QueryLogin
-field QueryLoginCreated.Password string
-method (QueryLoginCreated) GoString() string
-method (QueryLoginCreated) LogValue() slog.Value
-method (QueryLoginCreated) String() string
-type QueryLoginListOptions struct
-field QueryLoginListOptions.Pattern string
-field QueryLoginListOptions.Start int
-field QueryLoginListOptions.Limit int
-type QueryLoginOptions struct
-field QueryLoginOptions.DatabaseID ClientDBID
 type Reason int
 method (Reason) String() string
 type ReconnectOptions struct
 field ReconnectOptions.ShouldRetry ShouldRetryFunc
 field ReconnectOptions.Backoff BackoffPolicy
-type RecursiveFilesOptions struct
-field RecursiveFilesOptions.Password string
-field RecursiveFilesOptions.MaxDepth int
 type Request struct
 method (Request) Command() string
 method (Request) Encode(encodePassword func(password string) string) string
 method (Request) GoString() string
 method (Request) LogValue() slog.Value
 method (Request) String() string
+type ServerCapabilities struct
+field ServerCapabilities.Version string
+field ServerCapabilities.WelcomeMessage string
+field ServerCapabilities.Family ServerFamily
+field ServerCapabilities.UIDAlgorithm UIDAlgorithm
+field ServerCapabilities.ServerUID string
+field ServerCapabilities.HostMessage string
+field ServerCapabilities.Extensions []string
+field ServerCapabilities.Major int
+field ServerCapabilities.ServerID ServerID
+field ServerCapabilities.HostMessageMode HostMessageMode
+method (ServerCapabilities) HasExtension(name string) bool
 type ServerConnectionInfo struct
 field ServerConnectionInfo.FileTransferBandwidthSent uint64
 field ServerConnectionInfo.FileTransferBandwidthReceived uint64
@@ -1132,7 +1012,6 @@ method (*ServerError) Error() string
 method (*ServerError) Unwrap() []error
 type ServerFamily string
 method (ServerFamily) String() string
-type ServerFileTransferID uint16
 type ServerGroup struct
 field ServerGroup.Name string
 field ServerGroup.ID ServerGroupID
@@ -1217,11 +1096,7 @@ field TextMessageEvent.InvokerID ClientID
 type TextMessageTarget int
 method (TextMessageTarget) String() string
 type UID string
-type UploadFileOptions struct
-field UploadFileOptions.Transfer FileTransferOptions
-field UploadFileOptions.Password string
-field UploadFileOptions.Overwrite bool
-field UploadFileOptions.Resume bool
+type UIDAlgorithm string
 type VirtualServer struct
 field VirtualServer.Name *string
 field VirtualServer.UID *string

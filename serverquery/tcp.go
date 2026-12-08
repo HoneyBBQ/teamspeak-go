@@ -6,6 +6,7 @@ import (
 	"net"
 	"time"
 
+	"github.com/honeybbq/teamspeak-go/internal/discovery"
 	engine "github.com/honeybbq/teamspeak-go/internal/serverquery"
 )
 
@@ -102,6 +103,12 @@ func defaultTCPDial(ctx context.Context, addr string) (net.Conn, error) {
 func (d tcpDialer) SupportsNotifications() bool { return true }
 
 func (d tcpDialer) String() string { return "tcp " + d.addr }
+
+func (d tcpDialer) remoteHost() string {
+	host, _ := discovery.SplitHostPortOrDefault(d.addr, "10011")
+
+	return host
+}
 
 // credentials returns the login to send, nil for a dialer made without one.
 func (d tcpDialer) credentials() *login { return d.account }

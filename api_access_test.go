@@ -1,7 +1,6 @@
 package teamspeak
 
 import (
-	"errors"
 	"reflect"
 	"testing"
 	"time"
@@ -137,88 +136,5 @@ func TestDeleteAPIKey(t *testing.T) {
 	line := encoded(t, func(c *Commands) error { return c.DeleteAPIKey(t.Context(), 4) })
 	if line != "apikeydel id=4" {
 		t.Errorf("line = %q", line)
-	}
-}
-
-// Measured on both servers: with no server selected the answer carries the
-// sid of 0, with one it carries that server's.
-func TestAddQueryLogin(t *testing.T) {
-	s := &script{replies: []reply{{rows: []map[string]string{{
-		"cldbid": "3", "client_login_name": "ctwuser", "client_login_password": "Z5s6xSMT", "sid": "1",
-	}}}}}
-	got, err := NewCommands(s).AddQueryLogin(t.Context(), "ctwuser", QueryLoginOptions{DatabaseID: 3})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "queryloginadd client_login_name=ctwuser cldbid=3"; s.sent[0] != want {
-		t.Errorf("sent %q, want %q", s.sent[0], want)
-	}
-	want := QueryLoginCreated{
-		Password:   "Z5s6xSMT",
-		QueryLogin: QueryLogin{Name: "ctwuser", DatabaseID: 3, ServerID: 1},
-	}
-	if got != want {
-		t.Errorf("login = %+v, want %+v", got, want)
-	}
-
-	line := encoded(t, func(c *Commands) error {
-		_, err := c.AddQueryLogin(t.Context(), "global one", QueryLoginOptions{})
-
-		return err
-	})
-	if line != `queryloginadd client_login_name=global\sone` {
-		t.Errorf("line = %q", line)
-	}
-}
-
-func TestListQueryLogins(t *testing.T) {
-	s := &script{replies: []reply{{rows: []map[string]string{
-		{"cldbid": "1", "client_login_name": "serveradmin", "sid": "0"},
-		{"cldbid": "7", "client_login_name": "ctwglobal", "sid": "0"},
-	}}}}
-	got, err := NewCommands(s).ListQueryLogins(t.Context(), QueryLoginListOptions{Pattern: "ctw%", Start: 1, Limit: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "queryloginlist start=1 duration=1 pattern=ctw%"; s.sent[0] != want {
-		t.Errorf("sent %q, want %q", s.sent[0], want)
-	}
-	want := []QueryLogin{{Name: "serveradmin", DatabaseID: 1}, {Name: "ctwglobal", DatabaseID: 7}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("logins = %+v, want %+v", got, want)
-	}
-
-	none := &script{replies: []reply{{err: &ServerError{Code: errcode.DatabaseEmptyResult}}}}
-	got, err = NewCommands(none).ListQueryLogins(t.Context(), QueryLoginListOptions{})
-	if err != nil || len(got) != 0 {
-		t.Errorf("empty = %v, %v", got, err)
-	}
-}
-
-func TestDeleteQueryLogin(t *testing.T) {
-	line := encoded(t, func(c *Commands) error { return c.DeleteQueryLogin(t.Context(), 7) })
-	if line != "querylogindel cldbid=7" {
-		t.Errorf("line = %q", line)
-	}
-}
-
-// The answer holds only the password, so the name is the one asked for.
-func TestSetQueryLogin(t *testing.T) {
-	s := &script{replies: []reply{{rows: []map[string]string{{"client_login_password": "jD0xrrLY"}}}}}
-	got, err := NewCommands(s).SetQueryLogin(t.Context(), "ctwsrv2")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := "clientsetserverquerylogin client_login_name=ctwsrv2"; s.sent[0] != want {
-		t.Errorf("sent %q, want %q", s.sent[0], want)
-	}
-	if want := (QueryLoginCreated{Password: "jD0xrrLY", QueryLogin: QueryLogin{Name: "ctwsrv2"}}); got != want {
-		t.Errorf("login = %+v, want %+v", got, want)
-	}
-
-	empty := &script{}
-	_, err = NewCommands(empty).SetQueryLogin(t.Context(), "x")
-	if !errors.Is(err, ErrNoData) {
-		t.Errorf("an answer with no password: err = %v, want ErrNoData", err)
 	}
 }

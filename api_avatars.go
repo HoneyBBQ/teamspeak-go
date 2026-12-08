@@ -7,15 +7,14 @@ import (
 	"fmt"
 	"hash/crc32"
 	"strconv"
-
-	"github.com/honeybbq/teamspeak-go/errcode"
 )
 
 // Avatars and icons.
 //
-// Both are files in channel 0's file area. The client package moves the bytes
-// (UploadAvatar, UploadIcon and their downloads); what is here names the files
-// and runs the commands that point a record at an icon.
+// Both are files in channel 0's file area. The file/classic and file/s3
+// packages move and delete the bytes (UploadAvatar, UploadIcon, RemoveAvatar,
+// RemoveIcon and their downloads); what is here names the files and runs the
+// commands that point a record at an icon.
 
 // avatarLetters spells a nibble: 'a' for 0 up to 'p' for 15.
 const avatarLetters = "abcdefghijklmnop"
@@ -52,48 +51,28 @@ func AvatarFileName(uid UID) (string, error) {
 	return string(name), nil
 }
 
-// RemoveAvatar deletes this connection's own avatar (ftdeletefile cid=0
-// name=/avatar_), which, as measured on both servers, deletes the caller's
-// stored avatar file and empties client_flag_avatar. Deleting the file by its
-// stored name was refused with 1540, and TeamSpeak 6's clientavatardeleted
-// (given cluid) answered OK without removing it; this is the removal that
-// worked. It reports whether an
-// avatar was removed; false means there was none (error 2054).
-func (c *Commands) RemoveAvatar(ctx context.Context) (bool, error) {
-	err := c.DeleteFile(ctx, 0, []string{"/avatar_"}, FileOptions{})
-	if errors.Is(err, errcode.FileInvalidPath) {
-		return false, nil
-	}
-
-	return err == nil, err
-}
-
 // IconIDOf is the id an icon is known by: the CRC-32 of its bytes, the
 // standard one (IEEE polynomial, as in hash/crc32).
 //
 // The SDK names an icon this way so that the same image always gets the same
 // id, and uploading it twice reuses one file. The server accepts any number as
-// the id in /icon_<id> and does not check it against the bytes. The id set on
-// a channel, group, client or server (i_icon_id, virtualserver_icon_id) is
-// stored exactly as given and names the file /icon_<id>, so an icon uploaded
-// under another scheme works as long as the id set matches its file name.
-// Whether other clients use this CRC-32 as well is not something the SDK can
-// promise.
+// the id and does not check it against the bytes. The id set on a channel,
+// group, client or server (i_icon_id, virtualserver_icon_id) is stored exactly
+// as given and names the file icon_<id>, so an icon uploaded under another
+// scheme works as long as the id set matches its file name. Whether other
+// clients use this CRC-32 as well is not something the SDK can promise.
 func IconIDOf(data []byte) IconID {
 	return IconID(crc32.ChecksumIEEE(data))
 }
 
-// IconFileName is the name an icon is uploaded and downloaded under in
-// channel 0, with a leading slash: /icon_<id>. A listing of channel 0's /icons
-// directory shows it as icon_<id>.
+// IconFileName is the bare file name of an icon, without a leading slash or
+// directory prefix: "icon_<id>".
+//
+// Classic file transfer addresses channel 0 icons at "/icon_<id>" (see
+// file/classic.IconPath), whereas TeamSpeak 6 S3 file transfer stores them at
+// "/icons/icon_<id>" (see file/s3.IconPath).
 func IconFileName(id IconID) string {
-	return "/icon_" + strconv.FormatUint(uint64(id), 10)
-}
-
-// RemoveIcon deletes an icon's file (ftdeletefile cid=0 name=/icon_<id>).
-// Needs b_icon_manage. A record that still names the icon keeps naming it.
-func (c *Commands) RemoveIcon(ctx context.Context, id IconID) error {
-	return c.DeleteFile(ctx, 0, []string{IconFileName(id)}, FileOptions{})
+	return "icon_" + strconv.FormatUint(uint64(id), 10)
 }
 
 var iconPermission = PermissionByName("i_icon_id")

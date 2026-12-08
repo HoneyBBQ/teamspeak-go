@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/internal/request"
@@ -24,6 +23,7 @@ import (
 // password itself and hashes it server-side. So a request records which
 // parameters are passwords and leaves their encoding to the transport.
 type Request struct {
+	response  *request.ResponseSpec
 	command   string
 	params    []param
 	passwords []string
@@ -78,6 +78,17 @@ func init() { //nolint:gochecknoinits // see above
 	request.NewList = func(command, key string, values []string) any {
 		return Request{command: command, params: []param{rowsArg(key, values)}}
 	}
+	request.NewListWithParams = func(
+		command string, params [][2]string, passwords []string, key string, values []string,
+	) any {
+		req := Request{command: command, params: make([]param, len(params), len(params)+1), passwords: passwords}
+		for i, p := range params {
+			req.params[i] = strArg(p[0], p[1])
+		}
+		req.params = append(req.params, rowsArg(key, values))
+
+		return req
+	}
 	request.NewRowed = func(command string, params [][2]string, passwords []string, rest [][][2]string) any {
 		req := Request{command: command, params: make([]param, len(params), len(params)+1), passwords: passwords}
 		for i, p := range params {
@@ -93,6 +104,15 @@ func init() { //nolint:gochecknoinits // see above
 	}
 	request.Encode = func(req any, encodePassword func(password string) string) string {
 		return req.(Request).Encode(encodePassword) //nolint:forcetypeassert // only ever given a Request
+	}
+	request.WithResponse = func(req any, spec *request.ResponseSpec) any {
+		r := req.(Request) //nolint:forcetypeassert // only ever given a Request
+		r.response = spec
+
+		return r
+	}
+	request.Response = func(req any) *request.ResponseSpec {
+		return req.(Request).response //nolint:forcetypeassert // only ever given a Request
 	}
 }
 
@@ -249,8 +269,6 @@ type LineMiddleware func(next LineSender) LineSender
 // a command. Clients embed them, which is how a client gains its methods.
 type Commands struct {
 	executor Executor
-	// fileTransferID allocates clientftfid values; see nextFileTransferID.
-	fileTransferID atomic.Uint32
 }
 
 // NewCommands returns the typed commands running on executor. It panics if
@@ -291,9 +309,9 @@ func (c *Commands) query(
 // queryRow sends a command defined to answer with one row, holding key when
 // one is named, and returns that row; without it the error wraps ErrNoData.
 func (c *Commands) queryRow(
-	ctx context.Context, command, key string, params []param, passwords ...string,
+	ctx context.Context, command, key string, params []param,
 ) (map[string]string, error) {
-	rows, err := c.query(ctx, command, params, passwords...)
+	rows, err := c.query(ctx, command, params)
 	if err != nil {
 		return nil, err
 	}
@@ -308,9 +326,9 @@ func (c *Commands) queryRow(
 // no messages — which made every list method fail where it should have
 // returned nothing.
 func (c *Commands) list(
-	ctx context.Context, command string, params []param, passwords ...string,
+	ctx context.Context, command string, params []param,
 ) ([]map[string]string, error) {
-	rows, err := c.query(ctx, command, params, passwords...)
+	rows, err := c.query(ctx, command, params)
 	if errors.Is(err, errcode.DatabaseEmptyResult) {
 		return nil, nil
 	}

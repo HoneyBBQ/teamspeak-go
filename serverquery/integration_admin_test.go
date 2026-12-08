@@ -492,7 +492,7 @@ func TestQueryAdmin_QueryLogins(t *testing.T) {
 		}
 		ctx := adminCtx(t)
 		name := "tsgoit" + strconv.FormatInt(time.Now().UnixNano(), 36)
-		login, err := c.AddQueryLogin(ctx, name, teamspeak.QueryLoginOptions{})
+		login, err := c.AddQueryLogin(ctx, name, serverquery.QueryLoginOptions{})
 		skipUnlessAllowed(t, err, "AddQueryLogin")
 		if err != nil {
 			t.Fatalf("AddQueryLogin: %v", err)
@@ -510,16 +510,16 @@ func TestQueryAdmin_QueryLogins(t *testing.T) {
 			t.Errorf("the new login = %+v, want a global one named %s with a password", login, name)
 		}
 
-		_, err = c.AddQueryLogin(ctx, name, teamspeak.QueryLoginOptions{})
+		_, err = c.AddQueryLogin(ctx, name, serverquery.QueryLoginOptions{})
 		if !errors.Is(err, errcode.DatabaseDuplicateEntry) {
 			t.Errorf("adding the same name again: %v, want 1282, duplicate entry", err)
 		}
 
-		found, err := c.ListQueryLogins(ctx, teamspeak.QueryLoginListOptions{Pattern: name[:len(name)-2] + "%"})
+		found, err := c.ListQueryLogins(ctx, serverquery.QueryLoginListOptions{Pattern: name[:len(name)-2] + "%"})
 		if err != nil || len(found) != 1 || found[0] != login.QueryLogin {
 			t.Errorf("ListQueryLogins by pattern = %+v, %v, want %+v", found, err, login.QueryLogin)
 		}
-		paged, err := c.ListQueryLogins(ctx, teamspeak.QueryLoginListOptions{Limit: 1})
+		paged, err := c.ListQueryLogins(ctx, serverquery.QueryLoginListOptions{Limit: 1})
 		if err != nil || len(paged) != 1 {
 			t.Errorf("a page of one = %+v, %v", paged, err)
 		}
@@ -528,7 +528,7 @@ func TestQueryAdmin_QueryLogins(t *testing.T) {
 		if err != nil {
 			t.Fatalf("DeleteQueryLogin: %v", err)
 		}
-		found, err = c.ListQueryLogins(ctx, teamspeak.QueryLoginListOptions{Pattern: name})
+		found, err = c.ListQueryLogins(ctx, serverquery.QueryLoginListOptions{Pattern: name})
 		if err != nil || len(found) != 0 {
 			t.Errorf("after the delete = %+v, %v, want none", found, err)
 		}
@@ -980,7 +980,7 @@ func assertLogoutAndLogin(ctx context.Context, t *testing.T, c *serverquery.Clie
 	if err != nil || anonymous.LoginName != "" || anonymous.ServerID != 1 {
 		t.Errorf("after Logout and Use: %+v, %v, want server 1 and no login name", anonymous, err)
 	}
-	_, err = c.ListQueryLogins(ctx, teamspeak.QueryLoginListOptions{})
+	_, err = c.ListQueryLogins(ctx, serverquery.QueryLoginListOptions{})
 	if !errors.Is(err, errcode.PermissionsClientInsufficient) {
 		t.Errorf("a command that needs rights after Logout: %v, want 2568", err)
 	}
@@ -995,7 +995,7 @@ func assertLogoutAndLogin(ctx context.Context, t *testing.T, c *serverquery.Clie
 	if err != nil {
 		t.Fatalf("Use after Login: %v", err)
 	}
-	_, err = c.ListQueryLogins(ctx, teamspeak.QueryLoginListOptions{})
+	_, err = c.ListQueryLogins(ctx, serverquery.QueryLoginListOptions{})
 	if err != nil {
 		t.Errorf("a command that needs rights after logging in again: %v", err)
 	}

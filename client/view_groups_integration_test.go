@@ -372,19 +372,19 @@ func TestIntegration_ViewServerProperties(t *testing.T) {
 
 	nameIs := func(want string) func(client.ServerView) (bool, string) {
 		return func(v client.ServerView) (bool, string) {
-			return v.Server["virtualserver_name"] == want, fmt.Sprintf("the name is %q", v.Server["virtualserver_name"])
+			return v.Server.Name == want, fmt.Sprintf("the name is %q", v.Server.Name)
 		}
 	}
 	v := w.until(t, "at the start", nameIs(oldName))
-	if v.Server["virtualserver_welcomemessage"] != oldWelcome {
-		t.Errorf("welcome message %q, the server's %q", v.Server["virtualserver_welcomemessage"], oldWelcome)
+	if v.Server.WelcomeMessage != oldWelcome {
+		t.Errorf("welcome message %q, the server's %q", v.Server.WelcomeMessage, oldWelcome)
 	}
 
 	newName := uniqueName("srv")
 	requireNoErr(t, admin.EditServer(t.Context(), teamspeak.Properties{"virtualserver_name": newName}))
 	v = w.until(t, "after the name", nameIs(newName))
-	if v.ServerName() != newName {
-		t.Errorf("ServerName = %q, want %q", v.ServerName(), newName)
+	if v.Server.Name != newName {
+		t.Errorf("Server.Name = %q, want %q", v.Server.Name, newName)
 	}
 
 	// An edit that is announced without its setting. A later edit that is
@@ -399,9 +399,9 @@ func TestIntegration_ViewServerProperties(t *testing.T) {
 	marker := uniqueName("srv2")
 	requireNoErr(t, admin.EditServer(t.Context(), teamspeak.Properties{"virtualserver_name": marker}))
 	v = w.until(t, "after the marker", nameIs(marker))
-	if v.Server["virtualserver_welcomemessage"] != oldWelcome || v.Server["virtualserver_maxclients"] != oldMax {
+	if v.Server.WelcomeMessage != oldWelcome || v.Server.Raw["virtualserver_maxclients"] != oldMax {
 		t.Errorf("the view followed a silent edit: welcome %q, max clients %q",
-			v.Server["virtualserver_welcomemessage"], v.Server["virtualserver_maxclients"])
+			v.Server.WelcomeMessage, v.Server.Raw["virtualserver_maxclients"])
 	}
 
 	// The answer to servergetvariables is what brings them.
@@ -415,9 +415,9 @@ func TestIntegration_ViewServerProperties(t *testing.T) {
 		t.Error("the answer holds no counter, so this does not test that the view leaves them out")
 	}
 	v = w.c.View()
-	if v.Server["virtualserver_welcomemessage"] != newWelcome || v.Server["virtualserver_maxclients"] != newMax {
+	if v.Server.WelcomeMessage != newWelcome || v.Server.Raw["virtualserver_maxclients"] != newMax {
 		t.Errorf("after the answer: welcome %q, max clients %q",
-			v.Server["virtualserver_welcomemessage"], v.Server["virtualserver_maxclients"])
+			v.Server.WelcomeMessage, v.Server.Raw["virtualserver_maxclients"])
 	}
 
 	// An icon and a banner: current once the edit is announced or
@@ -430,14 +430,14 @@ func TestIntegration_ViewServerProperties(t *testing.T) {
 	_, err = w.c.GetServerVariables(t.Context())
 	requireNoErr(t, err)
 	v = w.c.View()
-	if v.ServerIconID() != 2766950830 || v.ServerBannerImageURL() != newBanner {
-		t.Errorf("after the edit: icon %d, banner %q", v.ServerIconID(), v.ServerBannerImageURL())
+	if v.Server.IconID != 2766950830 || v.Server.BannerImageURL != newBanner {
+		t.Errorf("after the edit: icon %d, banner %q", v.Server.IconID, v.Server.BannerImageURL)
 	}
 
 	// Every setting the view holds is what the server says, and none is a counter.
 	now, err := w.c.GetServerInfo(t.Context())
 	requireNoErr(t, err)
-	for name, value := range v.Server {
+	for name, value := range v.Server.Raw {
 		if now[name] != value {
 			t.Errorf("%s: the view has %q, serverinfo %q", name, value, now[name])
 		}
@@ -450,11 +450,11 @@ func TestIntegration_ViewServerProperties(t *testing.T) {
 		"virtualserver_total_packetloss_speech", "virtualserver_total_packetloss_keepalive",
 		"virtualserver_total_packetloss_control", "virtualserver_total_packetloss_total", "virtualserver_total_ping",
 	} {
-		if _, ok := v.Server[counter]; ok {
+		if _, ok := v.Server.Raw[counter]; ok {
 			t.Errorf("the view holds %s", counter)
 		}
 	}
-	for name := range v.Server {
+	for name := range v.Server.Raw {
 		if !strings.HasPrefix(name, "virtualserver_") {
 			t.Errorf("the view holds %q", name)
 		}

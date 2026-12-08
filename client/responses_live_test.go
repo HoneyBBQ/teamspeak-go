@@ -7,14 +7,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
-	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 	"github.com/honeybbq/teamspeak-go/perm"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
@@ -104,41 +103,40 @@ func TestLive_CreateChannelReturnsTheNewID(t *testing.T) {
 //nolint:funlen // one round trip, step by step
 func TestLive_FileTransferRoundTrip(t *testing.T) {
 	c := requireSharedClient(t)
-	addr := requireTeamSpeakAddr(t)
-	host, _, err := net.SplitHostPort(addr)
-	requireNoErr(t, err)
+	ft := classic.New(c, classic.Options{})
+	host := c.RemoteHost()
 	cid := c.ChannelID()
 	path := fmt.Sprintf("/ts-go-%d.bin", time.Now().UnixNano())
 	payload := []byte("hello over file transfer")
 
-	opts := teamspeak.FileUploadOptions{Overwrite: true}
-	upload, err := c.InitFileUpload(t.Context(), cid, path, uint64(len(payload)), opts)
+	opts := classic.InitUploadOptions{Overwrite: true}
+	upload, err := ft.InitUpload(t.Context(), cid, path, uint64(len(payload)), opts)
 	requireNoErr(t, err)
 	if upload.FileTransferKey == "" {
 		t.Fatal("upload negotiated without a key")
 	}
 	var steps traceSteps
-	requireNoErr(t, teamspeak.UploadFileData(t.Context(), host, upload,
-		bytes.NewReader(payload), teamspeak.FileTransferOptions{Trace: steps.trace()}))
+	requireNoErr(t, classic.UploadData(t.Context(), host, upload,
+		bytes.NewReader(payload), classic.TransferOptions{Trace: steps.trace()}))
 	steps.require(t, int64(len(payload)))
 	t.Cleanup(func() {
-		_ = c.DeleteFile(context.WithoutCancel(t.Context()), cid, []string{path}, teamspeak.FileOptions{})
+		_ = ft.Delete(context.WithoutCancel(t.Context()), cid, []string{path}, classic.FileOptions{})
 	})
 
-	files, err := c.ListFiles(t.Context(), cid, "/", teamspeak.FileOptions{})
+	files, err := ft.List(t.Context(), cid, "/", classic.FileOptions{})
 	requireNoErr(t, err)
-	idx := slices.IndexFunc(files, func(f teamspeak.FileEntry) bool { return "/"+f.Name == path })
+	idx := slices.IndexFunc(files, func(f classic.Entry) bool { return "/"+f.Name == path })
 	if idx < 0 {
-		t.Fatalf("ListFiles = %v, want %s", files, path)
+		t.Fatalf("List = %v, want %s", files, path)
 	}
-	checkUploadedFile(t, c, cid, path, files[idx], uint64(len(payload)))
+	checkUploadedFile(t, ft, cid, path, files[idx], uint64(len(payload)))
 
-	download, err := c.InitFileDownload(t.Context(), cid, path, teamspeak.FileDownloadOptions{})
+	download, err := ft.InitDownload(t.Context(), cid, path, classic.InitDownloadOptions{})
 	requireNoErr(t, err)
 	var got bytes.Buffer
 	var downSteps traceSteps
-	requireNoErr(t, teamspeak.DownloadFileData(t.Context(), host, download, &got,
-		teamspeak.FileTransferOptions{Trace: downSteps.trace()}))
+	requireNoErr(t, classic.DownloadData(t.Context(), host, download, &got,
+		classic.TransferOptions{Trace: downSteps.trace()}))
 	if !bytes.Equal(got.Bytes(), payload) {
 		t.Errorf("downloaded %q, want %q", got.Bytes(), payload)
 	}
@@ -148,7 +146,7 @@ func TestLive_FileTransferRoundTrip(t *testing.T) {
 	}
 }
 
-// traceSteps records a FileTransferTrace for the round trip.
+// traceSteps records a classic.Trace for the round trip.
 type traceSteps struct {
 	failedWith error
 	order      []string
@@ -157,19 +155,19 @@ type traceSteps struct {
 	doneBytes  int64
 }
 
-func (s *traceSteps) trace() *teamspeak.FileTransferTrace {
-	return &teamspeak.FileTransferTrace{
-		DialStart: func(teamspeak.FileTransferDialStartInfo) { s.order = append(s.order, "DialStart") },
-		DialDone:  func(teamspeak.FileTransferDialDoneInfo) { s.order = append(s.order, "DialDone") },
-		Progress: func(i teamspeak.FileTransferProgressInfo) {
+func (s *traceSteps) trace() *classic.Trace {
+	return &classic.Trace{
+		DialStart: func(classic.DialStartInfo) { s.order = append(s.order, "DialStart") },
+		DialDone:  func(classic.DialDoneInfo) { s.order = append(s.order, "DialDone") },
+		Progress: func(i classic.ProgressInfo) {
 			s.order = append(s.order, "Progress")
 			s.lastBytes, s.lastTotal = i.Bytes, i.Total
 		},
-		Done: func(i teamspeak.FileTransferDoneInfo) {
+		Done: func(i classic.DoneInfo) {
 			s.order = append(s.order, "Done")
 			s.doneBytes = i.Bytes
 		},
-		Failed: func(i teamspeak.FileTransferFailedInfo) {
+		Failed: func(i classic.FailedInfo) {
 			s.order = append(s.order, "Failed")
 			s.failedWith = i.Err
 		},
@@ -191,46 +189,42 @@ func (s *traceSteps) require(t *testing.T, size int64) {
 
 // checkUploadedFile checks the dates the server reports for a file just
 // uploaded. TS3 sends the listing's datetime in seconds and TS6 in
-// milliseconds — and GetFileInfo's in nanoseconds — so a reader assuming
+// milliseconds — and GetInfo's in nanoseconds — so a reader assuming
 // seconds dated the file tens of thousands of years from now.
 func checkUploadedFile(
-	t *testing.T, c *client.Client, cid teamspeak.ChannelID, path string, listed teamspeak.FileEntry, size uint64,
+	t *testing.T, ft *classic.Files, cid teamspeak.ChannelID, path string, listed classic.Entry, size uint64,
 ) {
 	t.Helper()
 	if since := time.Since(listed.Modified).Abs(); since > time.Hour || listed.IsDirectory {
-		t.Errorf("ListFiles entry = %+v, want a file modified just now", listed)
+		t.Errorf("List entry = %+v, want a file modified just now", listed)
 	}
-	info, err := c.GetFileInfo(t.Context(), cid, path, teamspeak.FileOptions{})
+	info, err := ft.GetInfo(t.Context(), cid, path, classic.FileOptions{})
 	requireNoErr(t, err)
 	if since := time.Since(info.Modified).Abs(); since > time.Hour || info.Size != size {
-		t.Errorf("GetFileInfo = %+v, want %d bytes modified just now", info, size)
+		t.Errorf("GetInfo = %+v, want %d bytes modified just now", info, size)
 	}
 }
 
 // Deleting several files is one command with a row group; both must go.
 func TestIntegration_DeleteFileRemovesEveryPath(t *testing.T) {
 	c := requireSharedClient(t)
-	host, _, err := net.SplitHostPort(requireTeamSpeakAddr(t))
-	requireNoErr(t, err)
+	ft := classic.New(c, classic.Options{})
 	me, err := c.WhoAmI(t.Context())
 	requireNoErr(t, err)
 	cid := me.ChannelID
 	stamp := time.Now().UnixNano()
 	paths := []string{fmt.Sprintf("/ts-go-del-a-%d.bin", stamp), fmt.Sprintf("/ts-go-del-b-%d.bin", stamp)}
 	for _, path := range paths {
-		upload, uploadErr := c.InitFileUpload(t.Context(), cid, path, 1, teamspeak.FileUploadOptions{Overwrite: true})
-		requireNoErr(t, uploadErr)
-		requireNoErr(t, teamspeak.UploadFileData(t.Context(), host, upload,
-			bytes.NewReader([]byte{1}), teamspeak.FileTransferOptions{}))
+		requireNoErr(t, ft.Upload(t.Context(), cid, path, []byte{1}, classic.UploadOptions{Overwrite: true}))
 	}
 
-	requireNoErr(t, c.DeleteFile(t.Context(), cid, paths, teamspeak.FileOptions{}))
+	requireNoErr(t, ft.Delete(t.Context(), cid, paths, classic.FileOptions{}))
 
-	files, err := c.ListFiles(t.Context(), cid, "/", teamspeak.FileOptions{})
+	files, err := ft.List(t.Context(), cid, "/", classic.FileOptions{})
 	requireNoErr(t, err)
 	for _, f := range files {
 		if slices.Contains(paths, "/"+f.Name) {
-			t.Errorf("%s is still there after DeleteFile", f.Name)
+			t.Errorf("%s is still there after Delete", f.Name)
 		}
 	}
 }

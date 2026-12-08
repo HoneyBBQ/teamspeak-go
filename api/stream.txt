@@ -4,11 +4,25 @@ const AccessibilityContacts Accessibility = 2
 const AccessibilityNone Accessibility = 0
 const AccessibilityPrivate Accessibility = 3
 const AccessibilityPublic Accessibility = 1
+const CommandJoinStreamRequest untyped string = "joinstreamrequest"
+const CommandRequestStreamInfo untyped string = "requeststreaminfo"
+const CommandRespondJoinStreamRequest untyped string = "respondjoinstreamrequest"
+const CommandSetupStream untyped string = "setupstream"
+const CommandStopStream untyped string = "stopstream"
+const CommandStreamSignaling untyped string = "streamsignaling"
 const EndCauseDisconnected EndCause = 4
 const EndCauseGone EndCause = 3
 const EndCauseServer EndCause = 2
 const EndCauseShutdown EndCause = 5
 const EndCauseStopped EndCause = 1
+const NotifyJoinStreamRequest untyped string = "notifyjoinstreamrequest"
+const NotifyRespondJoinStreamRequest untyped string = "notifyrespondjoinstreamrequest"
+const NotifyStreamClientJoined untyped string = "notifystreamclientjoined"
+const NotifyStreamClientLeft untyped string = "notifystreamclientleft"
+const NotifyStreamInfo untyped string = "notifystreaminfo"
+const NotifyStreamSignaling untyped string = "notifystreamsignaling"
+const NotifyStreamStarted untyped string = "notifystreamstarted"
+const NotifyStreamStopped untyped string = "notifystreamstopped"
 const PeerCauseClosed PeerCause = 1
 const PeerCauseDisconnected PeerCause = 4
 const PeerCauseLeft PeerCause = 2
@@ -152,7 +166,7 @@ field TransportUnsupportedError.Transport Transport
 method (*TransportUnsupportedError) Error() string
 type UnsupportedError struct
 field UnsupportedError.Version string
-field UnsupportedError.Family client.ServerFamily
+field UnsupportedError.Family teamspeak.ServerFamily
 field UnsupportedError.Extensions []string
 method (*UnsupportedError) Error() string
 type View struct

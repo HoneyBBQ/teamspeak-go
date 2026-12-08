@@ -30,8 +30,6 @@ import (
 // (the top level when the parent is unknown) and makes Consistent report false
 // from then on. A channel whose parent is not in the tree is never kept: every
 // channel can be reached from the top level.
-//
-// Experimental: this may change in a minor release.
 type ChannelTree struct {
 	// nodes holds every channel by id. The records are never edited once they
 	// are in a tree; a change puts a new record in a new map.
@@ -52,8 +50,6 @@ type ChannelTree struct {
 // predecessor that is not one — are placed at the end of their parent, or
 // under the top level for a parent that is missing, and make Consistent report
 // false. A record with the id 0 is dropped.
-//
-// Experimental: this may change in a minor release.
 func NewChannelTree(channels []Channel) ChannelTree {
 	t := ChannelTree{
 		nodes: make(map[ChannelID]Channel, len(channels)),

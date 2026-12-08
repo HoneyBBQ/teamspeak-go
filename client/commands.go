@@ -40,7 +40,7 @@ type bufferedRow struct {
 }
 
 type pendingCommand struct {
-	spec   *responseSpec
+	spec   *request.ResponseSpec
 	result chan commandResult
 	// settled holds the command's error result while its correlated answer is
 	// still due.
@@ -98,7 +98,7 @@ func newReadyCommandTracker() *commandTracker {
 // register records a command about to be sent. correlation is the request's
 // value for the spec's correlation key, when it has one.
 func (t *commandTracker) register(
-	spec *responseSpec, correlation string, hasCorrelation bool,
+	spec *request.ResponseSpec, correlation string, hasCorrelation bool,
 ) (uint32, <-chan commandResult) {
 	rc := t.nextRC.Add(1)
 	ch := make(chan commandResult, 1)
@@ -139,7 +139,7 @@ func (t *commandTracker) expects(name string) bool {
 	defer t.mu.Unlock()
 
 	for _, p := range t.pending {
-		if p.spec.declares(name) {
+		if p.spec.Declares(name) {
 			return true
 		}
 	}
@@ -238,7 +238,7 @@ func answers(p *pendingCommand, row bufferedRow, ownClientID string) bool {
 		return true
 	}
 	spec := p.spec
-	if !spec.isInline(row.source) {
+	if !spec.IsInline(row.source) {
 		return false
 	}
 	if spec.OwnRowsOnly && row.params["invokerid"] != ownClientID {
@@ -624,7 +624,7 @@ func (c *Client) ExecNoWait(ctx context.Context, cmd string) error {
 // resends: a command the server refuses as flooding (errcode.ClientIsFlooding)
 // returns that error, and teamspeak.FloodWait reads the wait it names.
 func (c *Client) Exec(ctx context.Context, cmd string) ([]map[string]string, error) {
-	return c.send(ctx, cmd)
+	return c.send(withResponseSpec(ctx, "", nil), cmd)
 }
 
 // defaultCommandTimeout is how long a command waits for its answer when the
@@ -643,9 +643,33 @@ func (c *Client) Send(ctx context.Context, req teamspeak.Request) ([]map[string]
 	return c.executor.Send(ctx, req)
 }
 
+// responseSpecKey scopes a request's attached ResponseSpec to its command
+// while flowing through the line middleware chain.
+type responseSpecKey struct{}
+
+type boundResponseSpec struct {
+	spec    *request.ResponseSpec
+	command string
+}
+
+func withResponseSpec(ctx context.Context, command string, spec *request.ResponseSpec) context.Context {
+	return context.WithValue(ctx, responseSpecKey{}, boundResponseSpec{command: command, spec: spec})
+}
+
+func responseForContext(ctx context.Context, command string) *request.ResponseSpec {
+	if bound, ok := ctx.Value(responseSpecKey{}).(boundResponseSpec); ok && bound.spec != nil && bound.command == command {
+		return bound.spec
+	}
+
+	return responseFor(command)
+}
+
 // sendRequest is the executor the command middleware wraps: it encodes the
-// request for the voice protocol and sends it.
+// request for the voice protocol and sends it, carrying any ResponseSpec
+// attached to req through the line middleware bound to req's command name.
 func (c *Client) sendRequest(ctx context.Context, req teamspeak.Request) ([]map[string]string, error) {
+	ctx = withResponseSpec(ctx, req.Command(), request.Response(req))
+
 	return c.send(ctx, request.Encode(req, prepareClientPassword))
 }
 
@@ -803,7 +827,7 @@ func (c *Client) execOn(
 
 	// Which notifications answer this command, and — for answers that arrive
 	// after the error — the request field they echo back.
-	spec := responseFor(parsed.Name)
+	spec := responseForContext(ctx, parsed.Name)
 	var correlation string
 	var hasCorrelation bool
 	if spec != nil && spec.Correlated != nil {
@@ -817,7 +841,7 @@ func (c *Client) execOn(
 // own, and waits until ctx is done for the answer the tracker pairs with it.
 func (c *Client) sendAndAwait(
 	ctx context.Context, h *transport.PacketHandler, cmd string, parsed *wire.Command,
-	spec *responseSpec, correlation string, hasCorrelation, goodbye bool,
+	spec *request.ResponseSpec, correlation string, hasCorrelation, goodbye bool,
 ) ([]map[string]string, error) {
 	// A Disconnect that began while the line was inside the middleware has
 	// said goodbye already: what was handed on afterwards is not written.

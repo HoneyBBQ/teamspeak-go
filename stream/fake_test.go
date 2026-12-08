@@ -15,7 +15,6 @@ import (
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/internal/wire"
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 // sent is a command the fake host was given.
@@ -319,7 +318,7 @@ func (h *fakeHost) announce(t *testing.T, params map[string]string, which int) {
 	ps := h.takeSetup(t, which)
 	row := maps.Clone(params)
 	row["return_code"] = ps.returnCode
-	h.notify(notify.StreamStarted, row)
+	h.notify(NotifyStreamStarted, row)
 	ps.result <- setupResult{rows: []map[string]string{row}}
 }
 
@@ -331,7 +330,7 @@ func (h *fakeHost) announceAfterError(t *testing.T, params map[string]string, wh
 	row := maps.Clone(params)
 	row["return_code"] = ps.returnCode
 	ps.result <- setupResult{rows: []map[string]string{row}}
-	h.notify(notify.StreamStarted, row)
+	h.notify(NotifyStreamStarted, row)
 }
 
 // failSetup is the server's refusal of the which-th waiting setupstream.

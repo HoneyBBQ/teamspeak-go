@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
-	"github.com/honeybbq/teamspeak-go/commands"
+	"github.com/honeybbq/teamspeak-go/internal/request"
 )
 
 // The expected lines below are the ones the TypeScript SDK's wire tests expect
@@ -340,7 +340,7 @@ func TestAssertFits(t *testing.T) {
 		err = assertFits(fill(maxCommandLineBytes-overhead+1, "a"))
 		var big *PayloadTooLargeError
 		if !errors.As(err, &big) || big.Size != maxCommandLineBytes+1 || big.Limit != maxCommandLineBytes ||
-			big.Command != commands.RespondJoinStreamRequest {
+			big.Command != CommandRespondJoinStreamRequest {
 			t.Errorf("one over: %v", err)
 		}
 	})
@@ -507,5 +507,34 @@ func TestWireNumbers_AreUnsignedAndFitTheirWidth(t *testing.T) {
 		if (got == nil) != (want == nil) || got != nil && *got != *want {
 			t.Errorf("mLine %s = %v, want %v", raw, got, want)
 		}
+	}
+}
+
+func TestStreamWireNamesAndResponseSpec(t *testing.T) {
+	for want, got := range map[string]string{
+		"setupstream":                    CommandSetupStream,
+		"stopstream":                     CommandStopStream,
+		"joinstreamrequest":              CommandJoinStreamRequest,
+		"respondjoinstreamrequest":       CommandRespondJoinStreamRequest,
+		"streamsignaling":                CommandStreamSignaling,
+		"requeststreaminfo":              CommandRequestStreamInfo,
+		"notifystreamstarted":            NotifyStreamStarted,
+		"notifystreaminfo":               NotifyStreamInfo,
+		"notifystreamstopped":            NotifyStreamStopped,
+		"notifyjoinstreamrequest":        NotifyJoinStreamRequest,
+		"notifyrespondjoinstreamrequest": NotifyRespondJoinStreamRequest,
+		"notifystreamsignaling":          NotifyStreamSignaling,
+		"notifystreamclientjoined":       NotifyStreamClientJoined,
+		"notifystreamclientleft":         NotifyStreamClientLeft,
+	} {
+		if got != want {
+			t.Errorf("name = %q, want %q", got, want)
+		}
+	}
+
+	spec := request.Response(setupRequest("demo", SourceScreen, 1000, AccessibilityPublic, 0, false))
+	if spec == nil || spec.Correlated == nil || spec.Correlated.Key != "return_code" ||
+		!spec.Declares(NotifyStreamStarted) {
+		t.Fatalf("setupRequest response spec = %#v, want return_code correlation on %s", spec, NotifyStreamStarted)
 	}
 }

@@ -49,7 +49,11 @@ generation the connected server is.
 
 WebQuery has no session for the server to push to, so it delivers no events at
 all, and it refuses every file transfer command. A program that needs either
-needs SSH.
+needs SSH. Over raw TCP and SSH, `c.RemoteHost()` returns the peer host so
+`classic.New(c, classic.Options{})` dials classic file transfers automatically
+(WebQuery and custom dialers return `""`). Administrative ServerQuery login
+management (`AddQueryLogin`, `ListQueryLogins` and `DeleteQueryLogin`) also
+lives directly on `serverquery.Client`.
 
 ## Events
 

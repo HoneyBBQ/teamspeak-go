@@ -91,7 +91,7 @@ func TestQueryAdmin_DatabaseListLoginName(t *testing.T) {
 		if err != nil {
 			t.Fatalf("GetClientDBIDByUID: %v", err)
 		}
-		login, err := c.AddQueryLogin(ctx, "tsgoaud"+stamp(), teamspeak.QueryLoginOptions{DatabaseID: dbid})
+		login, err := c.AddQueryLogin(ctx, "tsgoaud"+stamp(), serverquery.QueryLoginOptions{DatabaseID: dbid})
 		skipUnlessAllowed(t, err, "AddQueryLogin")
 		if err != nil {
 			t.Fatalf("AddQueryLogin: %v", err)

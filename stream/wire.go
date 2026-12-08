@@ -7,9 +7,54 @@ import (
 	"strconv"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
-	"github.com/honeybbq/teamspeak-go/commands"
 	"github.com/honeybbq/teamspeak-go/internal/request"
 )
+
+// Undocumented TeamSpeak 6 stream command names, owned by this experimental
+// package rather than the 1.0 stable commands package.
+//
+// Experimental: TeamSpeak does not document the stream protocol; this may change in a minor release.
+const (
+	// CommandSetupStream is setupstream: announces a new stream in the current channel.
+	CommandSetupStream = "setupstream"
+	// CommandStopStream is stopstream: ends a stream.
+	CommandStopStream = "stopstream"
+	// CommandJoinStreamRequest is joinstreamrequest: asks to watch a stream, or leaves one.
+	CommandJoinStreamRequest = "joinstreamrequest"
+	// CommandRespondJoinStreamRequest is respondjoinstreamrequest: accepts or denies a join request.
+	CommandRespondJoinStreamRequest = "respondjoinstreamrequest"
+	// CommandStreamSignaling is streamsignaling: relays WebRTC SDP or ICE JSON between peers.
+	CommandStreamSignaling = "streamsignaling"
+	// CommandRequestStreamInfo is requeststreaminfo: asks for a client's active stream.
+	CommandRequestStreamInfo = "requeststreaminfo"
+)
+
+// Undocumented TeamSpeak 6 stream notification names, owned by this experimental
+// package rather than the 1.0 stable notify package.
+//
+// Experimental: TeamSpeak does not document the stream protocol; this may change in a minor release.
+const (
+	// NotifyStreamStarted is notifystreamstarted: announces a stream starting in the channel.
+	NotifyStreamStarted = "notifystreamstarted"
+	// NotifyStreamStopped is notifystreamstopped: announces a stream ending.
+	NotifyStreamStopped = "notifystreamstopped"
+	// NotifyStreamInfo is notifystreaminfo: reports a client's stream details.
+	NotifyStreamInfo = "notifystreaminfo"
+	// NotifyJoinStreamRequest is notifyjoinstreamrequest: relays a viewer's request to watch.
+	NotifyJoinStreamRequest = "notifyjoinstreamrequest"
+	// NotifyRespondJoinStreamRequest is notifyrespondjoinstreamrequest: relays the publisher's decision.
+	NotifyRespondJoinStreamRequest = "notifyrespondjoinstreamrequest"
+	// NotifyStreamSignaling is notifystreamsignaling: relays WebRTC SDP or ICE JSON.
+	NotifyStreamSignaling = "notifystreamsignaling"
+	// NotifyStreamClientJoined is notifystreamclientjoined: announces a viewer joining a stream.
+	NotifyStreamClientJoined = "notifystreamclientjoined"
+	// NotifyStreamClientLeft is notifystreamclientleft: announces a viewer leaving a stream.
+	NotifyStreamClientLeft = "notifystreamclientleft"
+)
+
+var specSetupStream = &request.ResponseSpec{Correlated: &request.Correlation{
+	Key: "return_code", Notifications: []string{NotifyStreamStarted},
+}}
 
 // maxCommandLineBytes is the longest command line, in bytes, this package sends
 // for a stream, before the " return_code=N" the client appends (13 bytes and
@@ -48,7 +93,7 @@ func number[T ~int | ~uint32 | ~uint16](n T) string {
 func setupRequest(
 	name string, source Source, bitrate int, accessibility Accessibility, viewerLimit int, audio bool,
 ) teamspeak.Request {
-	return newRequest(commands.SetupStream,
+	req := newRequest(CommandSetupStream,
 		[2]string{"name", name},
 		[2]string{"type", number(source)},
 		[2]string{"bitrate", number(bitrate)},
@@ -57,11 +102,13 @@ func setupRequest(
 		[2]string{"viewer_limit", number(viewerLimit)},
 		[2]string{"audio", flag(audio)},
 	)
+
+	return request.WithResponse(req, specSetupStream).(teamspeak.Request) //nolint:forcetypeassert // returns Request
 }
 
 // joinRequest is joinstreamrequest: ask to watch, or with remove stop watching.
 func joinRequest(id ID, streamer teamspeak.ClientID, message string, remove bool) teamspeak.Request {
-	return newRequest(commands.JoinStreamRequest,
+	return newRequest(CommandJoinStreamRequest,
 		[2]string{"id", string(id)},
 		[2]string{"clid", number(streamer)},
 		[2]string{"msg", message},
@@ -72,7 +119,7 @@ func joinRequest(id ID, streamer teamspeak.ClientID, message string, remove bool
 // respondRequest is respondjoinstreamrequest. The offer is sent empty on a
 // refusal, which the server insists on: without it the answer is error 1542.
 func respondRequest(id ID, viewer teamspeak.ClientID, message, offer string, accept bool) teamspeak.Request {
-	return newRequest(commands.RespondJoinStreamRequest,
+	return newRequest(CommandRespondJoinStreamRequest,
 		[2]string{"id", string(id)},
 		[2]string{"clid", number(viewer)},
 		[2]string{"msg", message},
@@ -84,7 +131,7 @@ func respondRequest(id ID, viewer teamspeak.ClientID, message, offer string, acc
 // signalRequest is streamsignaling: relay a JSON text to the other end of a
 // stream.
 func signalRequest(id ID, peer teamspeak.ClientID, text string) teamspeak.Request {
-	return newRequest(commands.StreamSignaling,
+	return newRequest(CommandStreamSignaling,
 		[2]string{"id", string(id)},
 		[2]string{"clid", number(peer)},
 		[2]string{"json", text},
@@ -92,11 +139,11 @@ func signalRequest(id ID, peer teamspeak.ClientID, text string) teamspeak.Reques
 }
 
 func stopRequest(id ID, reason uint32) teamspeak.Request {
-	return newRequest(commands.StopStream, [2]string{"id", string(id)}, [2]string{"reason", number(reason)})
+	return newRequest(CommandStopStream, [2]string{"id", string(id)}, [2]string{"reason", number(reason)})
 }
 
 func infoRequest(clid teamspeak.ClientID) teamspeak.Request {
-	return newRequest(commands.RequestStreamInfo, [2]string{"clid", number(clid)})
+	return newRequest(CommandRequestStreamInfo, [2]string{"clid", number(clid)})
 }
 
 // encoded is the command line as it will be sent, without its return_code.

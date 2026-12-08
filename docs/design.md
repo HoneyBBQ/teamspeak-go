@@ -44,10 +44,12 @@ errors its own functions return:
 
 | Package | Errors |
 | --- | --- |
-| `teamspeak` (shared by every client) | `ErrServer` and `*ServerError`; `ErrNotConnected`, `ErrAlreadyConnected`, `ErrNoData`, `ErrFileTransfer`, `ErrInvalidCommand`, `ErrInvalidUID`, `ErrInvalidBackoff` |
-| `client` (voice only) | `ErrConnectionTimeout`, `ErrConnectionStalled`, `ErrHandshake`, `ErrPuzzleTooHard`, `ErrInvalidAddress`, `ErrInvalidConfig`, `ErrAlreadyConnected`, `ErrVoiceFrameTooLarge`, the whisper target errors (`ErrNoWhisperTargets`, `ErrTooManyWhisperTargets`, `ErrTooManyWhisperChannels`, `ErrInvalidWhisperTarget`), `ErrVoiceReceiverClosed`, `*RemovedError` (kick, ban or server stop), `*S3TransferError`, `*S3UnsupportedError` |
-| `serverquery` (query only) | `ErrInvalidConfig`, `ErrDial`, `ErrAuth`, `ErrNoGuestAccess`, `ErrHostKey`, `ErrLineTooLong`, `*WebQueryHTTPError` |
-| `stream` | `ErrClosed`, `ErrNotPending`, `ErrAlreadyWatching`, `ErrInvalidOptions`, `*UnsupportedError`, `*TransportUnsupportedError`, `*JoinDeniedError`, `*PayloadTooLargeError`, `*EndedError` (which also matches the server's 5635) |
+| `teamspeak` (shared by every client) | `ErrServer` and `*ServerError`; `ErrNotConnected`, `ErrAlreadyConnected`, `ErrNoData`, `ErrInvalidCommand`, `ErrInvalidUID`, `ErrInvalidBackoff` |
+| `client` (voice only) | `ErrConnectionTimeout`, `ErrConnectionStalled`, `ErrHandshake`, `ErrPuzzleTooHard`, `ErrInvalidAddress`, `ErrInvalidConfig`, `ErrAlreadyConnected`, `ErrVoiceFrameTooLarge`, the whisper target errors (`ErrNoWhisperTargets`, `ErrTooManyWhisperTargets`, `ErrTooManyWhisperChannels`, `ErrInvalidWhisperTarget`), `ErrVoiceReceiverClosed`, `*RemovedError` (kick, ban or server stop) |
+| `file/classic` | `ErrTransfer` |
+| `file/s3` (experimental) | `ErrTransfer`, `*TransferError`, `*UnsupportedError` |
+| `serverquery` (experimental) | `ErrInvalidConfig`, `ErrDial`, `ErrAuth`, `ErrNoGuestAccess`, `ErrHostKey`, `ErrLineTooLong`, `*WebQueryHTTPError` |
+| `stream` (experimental) | `ErrClosed`, `ErrNotPending`, `ErrAlreadyWatching`, `ErrInvalidOptions`, `*UnsupportedError`, `*TransportUnsupportedError`, `*JoinDeniedError`, `*PayloadTooLargeError`, `*EndedError` (which also matches the server's 5635) |
 | `identity` | `ErrInvalidFormat`, `ErrInvalidLevel`, `ErrNotSerializable` |
 
 `client.ErrInvalidConfig` and `serverquery.ErrInvalidConfig` are different
@@ -68,7 +70,7 @@ an SDK error. Every call that takes a context returns an error for which
 `errors.Is(err, ctx.Err())` holds: `context.Canceled` or
 `context.DeadlineExceeded`, possibly wrapped with the command or the step it
 was waiting for. This covers `Connect` and the typed commands, and file
-transfers, whose error matches `ErrFileTransfer` as well. A command whose
+transfers, whose error matches `classic.ErrTransfer` or `s3.ErrTransfer` as well. A command whose
 context has no deadline gets one of ten seconds, so a silent server surfaces
 as `context.DeadlineExceeded` too. A cancelled `Connect` does not retry and
 leaves the client disconnected; a command that was given up on may still have
@@ -196,13 +198,14 @@ in review. The enumerations and event types may gain members in a minor
 release; give a `switch` over them a default case.
 
 An API that may still change in a minor release says `Experimental:` in its doc
-comment, which `go doc` and pkg.go.dev show. Today that is the `serverquery`
-and `stream` packages, TeamSpeak 6 S3 file transfer (`*S3*` in `client`), the
-server view (`Client.View`, `Client.WaitView`, `ServerView`, `ViewStatus` and
-the view events), `ChannelTree` and `NewChannelTree`, the voice receiver
-(`Client.NewVoiceReceiver`, `VoiceReceiver`, `VoicePacket`,
-`VoiceReceiverOptions` and `ErrVoiceReceiverClosed`), the `Previous` field of the
-client-leave and channel-deleted events, and `Client.GetServerVariables`.
+comment, which `go doc` and pkg.go.dev show. Stability is drawn strictly at
+package boundaries: every exported symbol in `teamspeak`, `client`,
+`file/classic`, `identity`, `versions`, `commands`, `notify`, `errcode`, `perm`
+and `prop` is 1.0 stable (including `ServerView` with typed `ViewServer`,
+`ChannelTree`, `VoiceReceiver`, `Client.GetServerVariables`, `Client.SetQueryLogin`
+and the `Previous` event fields). The three experimental packages are
+`file/s3`, `serverquery` and `stream`; each owns its own wire constants and
+response specifications so experimental protocols never leak into stable packages.
 
 ## Server behaviour the SDK works around
 

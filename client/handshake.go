@@ -11,6 +11,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 
 	"github.com/honeybbq/teamspeak-go/internal/crypto"
+	"github.com/honeybbq/teamspeak-go/internal/discovery"
 	"github.com/honeybbq/teamspeak-go/internal/handshake"
 	"github.com/honeybbq/teamspeak-go/internal/identitykey"
 	"github.com/honeybbq/teamspeak-go/internal/transport"
@@ -152,6 +153,7 @@ func (c *Client) handleInitServer(h *transport.PacketHandler, cmd *wire.Command)
 		return
 	}
 	c.status = StatusConnected
+	c.recordRemoteHostLocked()
 	// A privilege key is spent by the join that used it: a reconnection must
 	// not present it again.
 	c.clientInitOptions.privilegeKey = ""
@@ -164,11 +166,7 @@ func (c *Client) handleInitServer(h *transport.PacketHandler, cmd *wire.Command)
 	// how the server hashes our public key into client_unique_identifier:
 	// SHA-1 on TS3, SHA-256 on TS6. Record the whole capability set so callers
 	// do not have to re-derive it, or assume one server generation.
-	c.capabilities = parseServerCapabilities(cmd.Params)
-	c.seedViewServerLocked(cmd.Params)
-	if c.capabilities.Version != "" {
-		c.uidAlgorithm = c.capabilities.UIDAlgorithm
-	}
+	c.recordServerStateLocked(cmd.Params)
 
 	// Decided under the lock, announced after it: the SessionStart hook runs
 	// with no lock held, before Connect is released and before connected is
@@ -181,6 +179,22 @@ func (c *Client) handleInitServer(h *transport.PacketHandler, cmd *wire.Command)
 	report()
 
 	emit(c, &c.onConnected, "Connected", ConnectedEvent{Reconnected: reconnected})
+}
+
+func (c *Client) recordServerStateLocked(params map[string]string) {
+	c.capabilities = parseServerCapabilities(params)
+	c.seedViewServerLocked(params)
+	if c.capabilities.Version != "" {
+		c.uidAlgorithm = c.capabilities.UIDAlgorithm
+	}
+}
+
+func (c *Client) recordRemoteHostLocked() {
+	if c.attempt.target == "" {
+		return
+	}
+	host, _ := discovery.SplitHostPortOrDefault(c.attempt.target, "9987")
+	c.remoteHost = host
 }
 
 // errNoClientID is an initserver whose aclid is missing or not a client id.

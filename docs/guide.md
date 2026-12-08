@@ -12,6 +12,8 @@ How to connect, handle events, receive and send voice, send commands, move files
 | `Status() client.Status` | `StatusDisconnected`, `StatusConnecting` or `StatusConnected` |
 | `ClientID() teamspeak.ClientID` | Our clid, assigned by the server |
 | `ChannelID() teamspeak.ChannelID` | The channel we are in |
+| `Address() string` | The address string passed to `client.New` |
+| `RemoteHost() string` | The bare resolved peer host of the active connection (no port or IPv6 brackets), `""` when disconnected |
 | `ServerCapabilities()` | What the server said about itself in the handshake: version, family, uid hash, protocol extensions and welcome message |
 | `UID() teamspeak.UID` | Our own uid, hashed as the server does |
 
@@ -132,7 +134,7 @@ interpreted:
 The client never waits for a receiver. One that is not read fast enough drops
 its oldest packets and counts them in `Dropped`; the connection, the events and
 the other receivers go on. Every receiver gets every packet, so a second
-consumer makes a second receiver. `VoiceReceiver` is experimental.
+consumer makes a second receiver.
 
 ### Sending voice
 
@@ -260,15 +262,18 @@ if caps.HasExtension(teamspeak.ServerExtensionStreamP2P) {
 }
 ```
 
-It holds only what lasts the connection. The server's name, icon and banner can
-be edited while a client is connected, so they are read from the view, which
-follows the edits:
+It holds only what lasts the connection. The server's name, icon, banner,
+welcome message, limits and other settings can be edited while a client is
+connected, so they are read from `v.Server` (`client.ViewServer`), which
+follows the edits and preserves unknown keys in `v.Server.Raw`:
 
 ```go
 v := c.View()
-fmt.Println(v.ServerName())
-// v.ServerIconID() is the icon's CRC32 (0 for none), unsigned even when the
-// server sends it signed; v.ServerBannerImageURL() is "" for none.
+fmt.Println(v.Server.Name)
+// v.Server.IconID is the icon's CRC32 (0 for none), unsigned even when the
+// server sends it signed; v.Server.BannerImageURL is "" for none.
+// Optional numeric/enum fields such as v.Server.MaxClients are pointers
+// (nil when the server has not sent them or the value could not be parsed).
 ```
 
 ## Commands
@@ -339,12 +344,11 @@ for entry, err := range c.IterateClientDatabase(ctx, teamspeak.PagingOptions{}) 
 | `api_clients.go`   | List, move, kick, poke, edit, the client database, permissions |
 | `api_server.go`    | Server and instance settings, server groups, temp passwords, bindings |
 | `api_instance.go`  | List, create, start, stop and delete virtual servers, snapshots |
-| `api_access.go`    | API keys and query logins                                      |
-| `api_avatars.go`   | Removing avatars and icons, setting icons                      |
+| `api_access.go`    | API keys (query logins live in `client` and `serverquery`)     |
+| `api_avatars.go`   | Avatar/icon file names and setting channel/client/group/server icons |
 | `api_permission_batches.go` | Add and delete several permissions in one command     |
 | `api_groups.go`    | Channel groups, the permission catalogue, privilege keys       |
 | `api_moderation.go`| Bans, complaints, offline messages, text messages, the log     |
-| `api_files.go`     | List, delete, rename, create directories, transfers            |
 
 Many of these commands are answered over the voice protocol with a
 notification rather than data rows — `servergrouplist` with
@@ -359,107 +363,133 @@ line and returns the rows that answer it.
 
 ## File Transfers
 
-| Method | Description |
-|---|---|
-| `ListFiles(cid, path, FileOptions)` | Directory listing; `cid` is a `teamspeak.ChannelID` |
-| `GetFileInfo(cid, path, FileOptions)` | Size and timestamp of one file |
-| `DeleteFile(cid, paths, FileOptions)` | Delete one or more files in one command |
-| `CreateDirectory(cid, dir, FileOptions)` | Create a directory |
-| `RenameFile(cid, old, new, FileRenameOptions)` | Rename or move a file |
-| `StopFileTransfer(id, FileTransferStopOptions)` | Cancel a running transfer |
-| `ListActiveTransfers()` | Transfers in progress |
-| `InitFileUpload(cid, path, size, FileUploadOptions)` / `InitFileDownload(cid, path, FileDownloadOptions)` | Negotiate a transfer; pass the result to `UploadFileData` / `DownloadFileData` |
-| `teamspeak.UploadFileData(ctx, host, info, reader, FileTransferOptions)` | Transfer file data to the server |
-| `teamspeak.DownloadFileData(ctx, host, info, writer, FileTransferOptions)` | Receive file data from the server |
-| `teamspeak.DialFileTransfer(ctx, host, port, key, FileTransferOptions)` | Open the transfer connection yourself |
-| `UploadFile(ctx, host, cid, path, data, UploadFileOptions)` / `DownloadFile(ctx, host, cid, path, DownloadFileOptions)` | Negotiate and transfer in one call, with `[]byte` data; an upload is checked against the server's stored size afterwards |
-| `ListFilesRecursive(cid, path, RecursiveFilesOptions)` | List a directory and every directory under it |
-| `UploadAvatar`, `DownloadAvatar`, `UploadIcon`, `DownloadIcon` | The avatar and icon helpers of `client.Client` |
+File transfers live in two dedicated packages that bind to a client at construction:
 
-The data travels over its own TCP connection to the file transfer port, on the
-host the client connects to: `c.Host()` for a `client.Client`. `ctx`
-bounds the whole transfer: when it is done the connection is closed and the
-call returns an error wrapping `ctx.Err()`, so `errors.Is(err, context.Canceled)`
-holds. Every error of these calls also matches `teamspeak.ErrFileTransfer`.
-`FileTransferOptions.IdleTimeout` is the longest a transfer may go without
-moving a byte (default 30 seconds, negative disables it); beyond it the call
-fails with an error wrapping `ErrFileTransfer` and `os.ErrDeadlineExceeded`.
-A download that sends more bytes than the size the server announced fails
-after that size, and one that ends short of it fails with
-`io.ErrUnexpectedEOF`.
-`FileTransferOptions.Dialer` is a `teamspeak.FileTransferDialer` — anything
-with `DialContext(ctx, network, addr)`, such as a `*net.Dialer` or a
-`golang.org/x/net/proxy` `ContextDialer`; the zero options dial directly, with
-a 10 second connect timeout.
+- `github.com/honeybbq/teamspeak-go/file/classic` (1.0 stable): classic TCP file transfer (port 30033), avatars and icons, usable with both `client.Client` and `serverquery.Client` (TCP/SSH).
+- `github.com/honeybbq/teamspeak-go/file/s3` (experimental): TeamSpeak 6 S3 file transfer over presigned HTTPS URLs, avatars and icons.
+
+### Classic TCP file transfer (`file/classic`)
+
+Create a `*classic.Files` handle once with `classic.New(c, classic.Options{})` so transport defaults (`Dialer`, `Host`, `IdleTimeout`, `Trace`, `MaxSize`) are inherited by every call.
+
+| Method / Function | Description |
+|---|---|
+| `files.List(ctx, cid, path, classic.FileOptions)` | Directory listing; `cid` is a `teamspeak.ChannelID` |
+| `files.ListRecursive(ctx, cid, path, classic.RecursiveOptions)` | List a directory and every directory under it |
+| `files.GetInfo(ctx, cid, path, classic.FileOptions)` | Size and timestamp of one file |
+| `files.Delete(ctx, cid, paths, classic.FileOptions)` | Delete one or more files in one command |
+| `files.CreateDirectory(ctx, cid, dir, classic.FileOptions)` | Create a directory |
+| `files.Rename(ctx, cid, old, new, classic.RenameOptions)` | Rename or move a file |
+| `files.Stop(ctx, id, classic.StopOptions)` | Cancel a running transfer |
+| `files.ListActive(ctx)` | Transfers in progress |
+| `files.Upload(ctx, cid, path, data, classic.UploadOptions)` / `files.Download(ctx, cid, path, classic.DownloadOptions)` | Negotiate and transfer in one call, with `[]byte` data; an upload is checked against the server's stored size afterwards |
+| `files.InitUpload(ctx, cid, path, size, classic.InitUploadOptions)` / `files.InitDownload(ctx, cid, path, classic.InitDownloadOptions)` | Negotiate a transfer; pass the result to `UploadData` / `DownloadData` |
+| `classic.UploadData(ctx, host, info, reader, classic.TransferOptions)` | Stream file data to the server |
+| `classic.DownloadData(ctx, host, info, writer, classic.TransferOptions)` | Stream file data from the server |
+| `classic.Dial(ctx, host, port, key, classic.TransferOptions)` | Open the transfer connection yourself |
+| `files.UploadAvatar`, `files.DownloadAvatar`, `files.RemoveAvatar` | Classic avatars in channel 0 (`classic.AvatarPath`) |
+| `files.UploadIcon`, `files.DownloadIcon`, `files.RemoveIcon` | Classic icons at `/icon_<id>` in channel 0 (`classic.IconPath`) |
+
+The data travels over its own TCP connection to the file transfer port on the
+peer host, taken from `c.RemoteHost()` automatically when the client implements
+`classic.HostClient` (as `client.Client` and `serverquery.Client` over TCP/SSH
+do), or overridden via `TransferOptions.Host`. `ctx` bounds the whole transfer:
+when it is done the connection is closed and the call returns an error wrapping
+`ctx.Err()`, so `errors.Is(err, context.Canceled)` holds. Every data-plane error
+also matches `classic.ErrTransfer`.
+`TransferOptions.IdleTimeout` is the longest a transfer may go without moving a
+byte (default 30 seconds, negative disables it); beyond it the call fails with
+an error wrapping `classic.ErrTransfer` and `os.ErrDeadlineExceeded`.
+A download that sends more bytes than the size the server announced fails after
+that size, and one that ends short of it fails with `io.ErrUnexpectedEOF`.
+`TransferOptions.Dialer` is a `classic.Dialer` — anything with
+`DialContext(ctx, network, addr)`, such as a `*net.Dialer` or a
+`golang.org/x/net/proxy` `ContextDialer`; the zero options dial directly, with a
+10 second connect timeout.
 
 ```go
-upload, err := c.InitFileUpload(ctx, cid, "/notes.txt", uint64(len(data)),
-	teamspeak.FileUploadOptions{Overwrite: true})
+files := classic.New(c, classic.Options{})
+
+// One-shot upload/download with []byte:
+err := files.Upload(ctx, cid, "/notes.txt", data, classic.UploadOptions{Overwrite: true})
+
+// Or stream large payloads directly over UploadData / DownloadData:
+upload, err := files.InitUpload(ctx, cid, "/stream.bin", uint64(len(data)),
+	classic.InitUploadOptions{Overwrite: true})
 if err != nil {
 	return err
 }
-err = teamspeak.UploadFileData(ctx, host, upload, bytes.NewReader(data), teamspeak.FileTransferOptions{})
+err = classic.UploadData(ctx, c.RemoteHost(), upload, bytes.NewReader(data), classic.TransferOptions{})
 ```
 
-### S3 file transfer
+### S3 file transfer (`file/s3`)
 
 A TeamSpeak 6 server started with S3 file transfer keeps channel files in an
 S3-compatible storage and names `s3` among its extensions
-(`c.ServerCapabilities().HasExtension(teamspeak.ServerExtensionS3)`). The client asks the server for a
-presigned URL over the voice connection and moves the bytes with a plain HTTPS
-request to the storage; nothing goes through the file transfer port, and the
-classic file commands above still reach a separate store. TeamSpeak does not
-document these commands, so the S3 API is marked `Experimental:`. Measured on
-TeamSpeak 6 6.0.0-beta13.1.
+(`c.ServerCapabilities().HasExtension(teamspeak.ServerExtensionS3)`). The handle
+created by `s3.New(c, s3.Options{})` asks the server for a presigned URL over
+the voice connection and moves the bytes with an HTTPS request to the storage;
+nothing goes through the file transfer port, and classic TCP file transfer above
+reaches a separate store. TeamSpeak does not document these commands, so
+`file/s3` is marked `Experimental:`. Measured on TeamSpeak 6 6.0.0-beta14.
 
-| Method | Description |
+| Method / Function | Description |
 |---|---|
-| `UploadS3File(ctx, cid, path, data, UploadS3FileOptions)` | Sign, send and complete an upload in one call, with `[]byte` data |
-| `DownloadS3File(ctx, cid, path, DownloadS3FileOptions)` | Sign and read a download into memory; `MaxSize` bounds it (default 64 MiB) |
-| `ListS3Files(ctx, cid, S3FileOptions)` | Every file in the channel, by path, as the server last read the storage |
-| `DeleteS3File(ctx, cid, path, S3FileOptions)` / `DeleteS3Files(ctx, cid, paths, S3FileOptions)` | Delete one file, or several in one command; a file that is not there is deleted without an error |
-| `RenameS3File(ctx, cid, oldPath, newPath, S3FileOptions)` / `RenameS3Files(ctx, cid, []S3FileRename, S3FileOptions)` | Rename or move files within the channel |
-| `InitS3FileUpload(ctx, cid, path, size, S3FileOptions)` / `InitS3FileDownload(ctx, cid, path, S3FileOptions)` | Ask for a presigned URL |
-| `client.UploadS3FileData(ctx, info, reader, S3TransferOptions)` / `client.DownloadS3FileData(ctx, info, writer, S3DownloadOptions)` | Move the bytes to or from the storage, for a stream (`UploadS3FileData` returns `S3UploadResult`) |
-| `CompleteS3FileUpload(ctx, info, CompleteS3UploadOptions)` | Tell the server an upload is stored, so it lists the file |
+| `s3Files.Upload(ctx, cid, path, data, s3.UploadOptions)` | Sign, send and complete an upload in one call, with `[]byte` data |
+| `s3Files.Download(ctx, cid, path, s3.DownloadOptions)` | Sign and read a download into memory; `MaxSize` bounds it (default 64 MiB) |
+| `s3Files.List(ctx, cid, s3.FileOptions)` | Every file in the channel, by path, as the server last read the storage |
+| `s3Files.Delete(ctx, cid, path, s3.FileOptions)` / `s3Files.DeleteFiles(ctx, cid, paths, s3.FileOptions)` | Delete one file, or several in one command; a file that is not there is deleted without an error |
+| `s3Files.Rename(ctx, cid, oldPath, newPath, s3.FileOptions)` / `s3Files.RenameFiles(ctx, cid, []s3.Rename, s3.FileOptions)` | Rename or move files within the channel |
+| `s3Files.InitUpload(ctx, cid, path, size, s3.FileOptions)` / `s3Files.InitDownload(ctx, cid, path, s3.FileOptions)` | Ask for a presigned URL |
+| `s3Files.UploadData` / `s3.UploadData` and `s3Files.DownloadData` / `s3.DownloadData` | Move the bytes to or from the storage, for a stream (`UploadData` returns `s3.UploadResult{ETag}`) |
+| `s3Files.CompleteUpload(ctx, info, s3.CompleteUploadOptions)` | Tell the server an upload is stored, so it lists the file |
 
 ```go
-err := c.UploadS3File(ctx, cid, "/docs/notes.txt", data, client.UploadS3FileOptions{})
-files, err := c.ListS3Files(ctx, cid, client.S3FileOptions{})
-data, err = c.DownloadS3File(ctx, cid, "/docs/notes.txt", client.DownloadS3FileOptions{})
+s3Files := s3.New(c, s3.Options{})
+err := s3Files.Upload(ctx, cid, "/docs/notes.txt", data, s3.UploadOptions{})
+files, err := s3Files.List(ctx, cid, s3.FileOptions{})
+data, err = s3Files.Download(ctx, cid, "/docs/notes.txt", s3.DownloadOptions{})
 ```
 
-- A server that does not name `s3` is refused with `*client.S3UnsupportedError`
+- A server that does not name `s3` is refused with `*s3.UnsupportedError`
   before anything is sent: a TeamSpeak 3 server answers with an error that
   names no command, so the command would wait out its timeout.
+- **Egress security defaults.** `UploadData` and `DownloadData` accept only
+  `https://` presigned URLs by default (set `s3.TransferOptions{AllowInsecureHTTP: true}`
+  only for trusted local HTTP storage labs), reject all non-HTTP(S) schemes
+  without echoing the URL, refuse HTTP 3xx redirects rather than following them,
+  and strip any ambient `CookieJar` on a shallow copy of the caller's
+  `*http.Client` without mutating it.
 - The server lists a file only after it is told the upload is done:
-  `UploadS3File` does that, and a stream upload must call `CompleteS3FileUpload`.
+  `Upload` does that, and a stream upload must call `CompleteUpload`.
   Other clients are told nothing about an upload or a delete.
 - A path runs from the channel's root, with a leading slash added when missing.
   There are no directories, only paths, but uploading into a directory the
   server does not list yet needs directory create power as well as upload
   power. A path with an empty, `.` or `..` segment, a control character or a
-  trailing slash is refused with `ErrInvalidCommand`: the server signs the path
-  as given, and a URL parser would change it.
+  trailing slash is refused with `teamspeak.ErrInvalidCommand`: the server signs
+  the path as given, and a URL parser would change it.
 - An upload sends exactly the size the URL is signed for: a reader that gives
-  fewer or more bytes fails the upload with an error wrapping `ErrFileTransfer`.
-- A refusal by the storage is an `*S3TransferError` with the HTTP `Status`
+  fewer or more bytes fails the upload with an error wrapping `s3.ErrTransfer`.
+- A refusal by the storage is an `*s3.TransferError` with the HTTP `Status`
   (404 for a file that is not there, 403 for an expired URL) and the storage's
-  `Code`; so is a request that got no answer, or a server that reports its own
-  request to the storage failed. It wraps `ErrFileTransfer`, and its message never names
-  the presigned URL, which is a credential until it expires (300 seconds by
-  default). `S3TransferOptions.HTTPClient` routes the request through a proxy,
-  trusts another certificate authority or traces it.
-- A refusal by the server is the `*ServerError` it sends: 2049 (invalid file
-  permissions) for an upload or download without the power, 2568 for a delete
-  or a rename without it.
+  `Code`; so is a request that got no answer, a rejected redirect, or a server
+  that reports its own request to the storage failed. It wraps `s3.ErrTransfer`,
+  and its message never names the presigned URL, which is a credential until it
+  expires (300 seconds by default); `UploadInfo` and `DownloadInfo` redact `URL`
+  in `String`, `GoString` and `LogValue` as well. `TransferOptions.HTTPClient`
+  routes the request through a proxy, trusts another certificate authority or
+  traces it.
+- A refusal by the server is the `*teamspeak.ServerError` it sends: 2049
+  (invalid file permissions) for an upload or download without the power, 2568
+  for a delete or a rename without it.
 - A rename is a copy the server makes in the storage, and its copy request
   leaves the `x-amz-copy-source` header unsigned, which a storage that checks
   signatures refuses (RustFS, versitygw, SeaweedFS and CloudServer did,
-  measured on 6.0.0-beta13.1): the server answers `success=0`, `RenameS3File`
-  returns an `*S3TransferError` and the file stays. A storage that checks none,
+  measured on 6.0.0-beta13.1/beta14): the server answers `success=0`, `Rename`
+  returns an `*s3.TransferError` and the file stays. A storage that checks none,
   such as S3Mock, takes it. A file already at the new path is replaced, and
-  there is no move to another channel. `RenameS3Files` is answered once, for
+  there is no move to another channel. `RenameFiles` is answered once, for
   its last rename only, so an earlier failure goes unreported; after a batch
   whose last rename failed, the list the server keeps shows the others a moment
   later rather than at once.
@@ -469,18 +499,17 @@ data, err = c.DownloadS3File(ctx, cid, "/docs/notes.txt", client.DownloadS3FileO
 
 #### Avatars and icons over S3
 
-In channel 0 the server signs an upload only for a name that starts with
-`avatar_` or `icon_`, and keeps the file under the name it is given, unlike the
-classic upload, which stores an avatar under the uploader's
-`teamspeak.AvatarFileName`. The S3 and classic avatars and icons are separate
-stores.
+In channel 0 the server stores avatars at `/avatar_<base16>` (`s3.AvatarPath`)
+and icons under `/icons/icon_<id>` (`s3.IconPath`, differing from classic TCP's
+`/icon_<id>`). `teamspeak.IconFileName` returns the bare `"icon_<id>"` filename
+shared by both. The S3 and classic avatars and icons are separate stores.
 
 | Method | Description |
 |---|---|
-| `UploadS3Avatar(ctx, data, S3TransferOptions)` | Upload under the own avatar name, tell the server it is done, set `client_flag_avatar`; returns the MD5 |
-| `DownloadS3Avatar(ctx, uid, S3TransferOptions)` | The avatar's bytes; false when the storage has none (404) |
-| `RemoveS3Avatar(ctx, S3RemoveOptions)` | Delete the own avatar file and empty the flag |
-| `UploadS3Icon(ctx, data, S3TransferOptions)` / `DownloadS3Icon(ctx, id, S3TransferOptions)` / `RemoveS3Icon(ctx, id, S3RemoveOptions)` | The icon file `/icon_<id>` in channel 0, `id` being `teamspeak.IconIDOf(data)` |
+| `s3Files.UploadAvatar(ctx, data, s3.TransferOptions)` | Upload under the own avatar name, tell the server it is done, set `client_flag_avatar`; returns the MD5 |
+| `s3Files.DownloadAvatar(ctx, uid, s3.TransferOptions)` | The avatar's bytes; false when the storage has none (404) |
+| `s3Files.RemoveAvatar(ctx, s3.RemoveOptions)` | Delete the own avatar file and empty the flag |
+| `s3Files.UploadIcon(ctx, data, s3.TransferOptions)` / `s3Files.DownloadIcon(ctx, id, s3.TransferOptions)` / `s3Files.RemoveIcon(ctx, id, s3.RemoveOptions)` | The icon file `/icons/icon_<id>` in channel 0, `id` being `teamspeak.IconIDOf(data)` |
 
 An avatar over `i_client_max_avatar_filesize` (200000 bytes by default,
 inclusive) and an icon over `i_max_icon_filesize` (8192 for a Server Admin), or

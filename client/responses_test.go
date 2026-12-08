@@ -1,6 +1,7 @@
 package client
 
 import (
+	"context"
 	"errors"
 	"reflect"
 	"strconv"
@@ -11,7 +12,9 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/request"
 	"github.com/honeybbq/teamspeak-go/internal/wire"
 )
 
@@ -228,8 +231,9 @@ func TestInitFileUpload_GivesEachNegotiationItsOwnID(t *testing.T) {
 
 		return errCaptured
 	}
-	_, _ = c.InitFileUpload(t.Context(), 1, "/a", 3, teamspeak.FileUploadOptions{Overwrite: true})
-	_, _ = c.InitFileUpload(t.Context(), 1, "/b", 3, teamspeak.FileUploadOptions{Overwrite: true})
+	ft := classic.New(c, classic.Options{})
+	_, _ = ft.InitUpload(t.Context(), 1, "/a", 3, classic.InitUploadOptions{Overwrite: true})
+	_, _ = ft.InitUpload(t.Context(), 1, "/b", 3, classic.InitUploadOptions{Overwrite: true})
 
 	if len(ids) != 2 || ids[0] == "" || ids[0] == "0" || ids[0] == ids[1] {
 		t.Errorf("clientftfid values = %q, want two distinct non-zero ids", ids)
@@ -476,8 +480,12 @@ func streamAnnouncement(id, rc string) map[string]string {
 	return map[string]string{"id": id, "clid": "5", "name": "screen", "return_code": rc}
 }
 
+var testSetupStreamSpec = &request.ResponseSpec{Correlated: &request.Correlation{
+	Key: "return_code", Notifications: []string{"notifystreamstarted"},
+}}
+
 func registerSetupStream(tr *commandTracker) (uint32, <-chan commandResult) {
-	rc, done := tr.register(responseFor("setupstream"), "", false)
+	rc, done := tr.register(testSetupStreamSpec, "", false)
 	tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
 
 	return rc, done
@@ -609,121 +617,176 @@ func TestSetupStream_ResolvesWithTheEchoedAnnouncementThroughSend(t *testing.T) 
 
 			return nil
 		}
-		rows, err := c.Exec(ctxWithin(t, time.Second), "setupstream name=screen")
+		req, ok := request.WithResponse(
+			request.New("setupstream", [][2]string{{"name", "screen"}}),
+			testSetupStreamSpec,
+		).(teamspeak.Request)
+		if !ok {
+			t.Fatal("WithResponse did not return teamspeak.Request")
+		}
+		rows, err := c.Send(ctxWithin(t, time.Second), req)
 		if err != nil || len(rows) != 1 || rows[0]["id"] != "7" {
 			t.Errorf("%s: rows = %v, err = %v", name, rows, err)
 		}
 	}
 }
 
-// Measured on TeamSpeak 6 6.0.0-beta13.1: every S3 file transfer answer echoes the
-// command's return_code; the upload-done and delete answers are the command's
-// last line.
-func TestResponseFor_PairsTheS3CommandsWithTheAnswerEchoingTheirReturnCode(t *testing.T) {
-	for command, want := range map[string]correlation{
-		"s3ft_getpresignedurl": {Key: "return_code", Notifications: []string{"notify_presigned_urls"}},
-		"s3ft_list_files":      {Key: "return_code", Notifications: []string{"notify_s3ft_file_list"}},
-		"s3ft_upload_done_notification": {
-			Key: "return_code", Notifications: []string{"notify_s3ft_upload_done"}, EndsCommand: true,
-		},
-		"s3ft_deletefile":  {Key: "return_code", Notifications: []string{"notify_s3ft_delete"}, EndsCommand: true},
-		"s3ft_deletefiles": {Key: "return_code", Notifications: []string{"notify_s3ft_delete"}, EndsCommand: true},
-		"s3ft_renamefile":  {Key: "return_code", Notifications: []string{"notify_s3ft_rename"}, EndsCommand: true},
-		"s3ft_renamefiles": {Key: "return_code", Notifications: []string{"notify_s3ft_rename"}, EndsCommand: true},
+// Experimental protocol commands (S3 and stream) are not registered in the
+// stable client response table; their packages attach specs per request.
+func TestStableResponsesTableExcludesExperimentalCommands(t *testing.T) {
+	for _, cmd := range []string{
+		"setupstream",
+		"s3ft_getpresignedurl", "s3ft_list_files", "s3ft_upload_done_notification",
+		"s3ft_deletefile", "s3ft_deletefiles", "s3ft_renamefile", "s3ft_renamefiles",
 	} {
-		spec := responseFor(command)
-		if spec == nil || spec.Correlated == nil || !reflect.DeepEqual(*spec.Correlated, want) {
-			t.Errorf("%s: %+v, want %+v", command, spec, want)
+		if spec := responseFor(cmd); spec != nil {
+			t.Errorf("stable response table unexpectedly contains %q: %+v", cmd, spec)
 		}
 	}
 }
 
-func TestCommandTracker_S3AnswerAheadOfTheError(t *testing.T) {
-	tr := newReadyCommandTracker()
-	rc, done := tr.register(responseFor("s3ft_getpresignedurl"), "", false)
-	tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
-	row := map[string]string{"return_code": strconv.FormatUint(uint64(rc), 10), "url": "u", "key": "/k"}
-	tr.offerCorrelated("notify_presigned_urls", row)
-	tr.resolve(rc, nil, 0)
+// Attached ResponseSpecs survive CommandMiddleware and LineMiddleware retries
+// without leaking to nested commands or Exec calls made with the same ctx.
+func TestAttachedResponseSpec_SurvivesMiddlewareRetryAndDoesNotLeak(t *testing.T) {
+	endsSpec := &request.ResponseSpec{Correlated: &request.Correlation{
+		Key: "return_code", Notifications: []string{"notify_custom_done"}, EndsCommand: true,
+	}}
+	var attempts int
+	var nestedSawWrongSpec bool
+	var c *Client
+	c = newTestClient(t,
+		WithCommandMiddleware(func(next teamspeak.Executor) teamspeak.Executor {
+			return teamspeak.ExecutorFunc(func(ctx context.Context, req teamspeak.Request) ([]map[string]string, error) {
+				return next.Send(ctx, req)
+			})
+		}),
+		WithLineMiddleware(func(next teamspeak.LineSender) teamspeak.LineSender {
+			return func(ctx context.Context, line teamspeak.CommandLine) ([]map[string]string, error) {
+				if line.Name == "expcmd" && !strings.Contains(line.Text, "nested=1") && attempts == 0 {
+					attempts++
+					nestedRows, err := c.Exec(ctx, "expcmd nested=1")
+					if err != nil || len(nestedRows) != 0 {
+						nestedSawWrongSpec = true
+					}
+					_, err = next(ctx, line)
+					if !errors.Is(err, errcode.ClientIsFlooding) {
+						t.Errorf("first attempt err = %v, want flooding", err)
+					}
+				}
 
-	if got := receive(t, done); got.Err != nil || !reflect.DeepEqual(got.Data, []map[string]string{row}) {
-		t.Errorf("result = %+v", got)
+				return next(ctx, line)
+			}
+		}),
+	)
+
+	var expCalls int
+	c.wireHook = func(line string) error {
+		cmd := wire.ParseCommand(line)
+		rc := cmd.Params["return_code"]
+		if cmd.Params["nested"] == "1" {
+			c.handleCommand(c.handler, "notify_custom_done success=1 return_code="+rc)
+			c.handleCommand(c.handler, "error id=0 msg=ok return_code="+rc)
+		} else {
+			expCalls++
+			if expCalls == 1 {
+				c.handleCommand(c.handler, "error id=524 msg=flooding return_code="+rc)
+			} else {
+				c.handleCommand(c.handler, "notify_custom_done success=1 return_code="+rc)
+			}
+		}
+
+		return nil
+	}
+
+	req, ok := request.WithResponse(request.New("expcmd", nil), endsSpec).(teamspeak.Request)
+	if !ok {
+		t.Fatal("WithResponse did not return teamspeak.Request")
+	}
+	rows, err := c.Send(ctxWithin(t, time.Second), req)
+	if err != nil || len(rows) != 1 || rows[0]["success"] != "1" || nestedSawWrongSpec {
+		t.Fatalf("Send = %v, %v, nestedLeaked=%v", rows, err, nestedSawWrongSpec)
 	}
 }
 
-func TestCommandTracker_S3AnAnswerThatEndsTheCommandSettlesIt(t *testing.T) {
-	tr := newReadyCommandTracker()
-	rc, done := tr.register(responseFor("s3ft_upload_done_notification"), "", false)
-	tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
-	row := map[string]string{"success": "1", "return_code": strconv.FormatUint(uint64(rc), 10)}
-	tr.offerCorrelated("notify_s3ft_upload_done", row)
+func TestCommandTracker_CorrelatedReturnCode(t *testing.T) {
+	presignedSpec := &request.ResponseSpec{Correlated: &request.Correlation{
+		Key: "return_code", Notifications: []string{"notify_presigned_urls"},
+	}}
+	uploadDoneSpec := &request.ResponseSpec{Correlated: &request.Correlation{
+		Key: "return_code", Notifications: []string{"notify_s3ft_upload_done"}, EndsCommand: true,
+	}}
+	deleteSpec := &request.ResponseSpec{Correlated: &request.Correlation{
+		Key: "return_code", Notifications: []string{"notify_s3ft_delete"}, EndsCommand: true,
+	}}
+	renameSpec := &request.ResponseSpec{Correlated: &request.Correlation{
+		Key: "return_code", Notifications: []string{"notify_s3ft_rename"}, EndsCommand: true,
+	}}
 
-	if got := receive(t, done); got.Err != nil || !reflect.DeepEqual(got.Data, []map[string]string{row}) {
-		t.Errorf("result = %+v", got)
-	}
-}
-
-func TestCommandTracker_S3RenameAnswerEndsTheCommand(t *testing.T) {
-	for _, command := range []string{"s3ft_renamefile", "s3ft_renamefiles", "s3ft_deletefiles"} {
+	t.Run("answer ahead of error", func(t *testing.T) {
 		tr := newReadyCommandTracker()
-		notification := "notify_s3ft_rename"
-		if command == "s3ft_deletefiles" {
-			notification = "notify_s3ft_delete"
-		}
-		rc, done := tr.register(responseFor(command), "", false)
+		rc, done := tr.register(presignedSpec, "", false)
 		tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
-		row := map[string]string{"success": "0", "return_code": strconv.FormatUint(uint64(rc), 10)}
-		tr.offerCorrelated(notification, row)
-
+		row := map[string]string{"return_code": strconv.FormatUint(uint64(rc), 10), "url": "u", "key": "/k"}
+		tr.offerCorrelated("notify_presigned_urls", row)
+		tr.resolve(rc, nil, 0)
 		if got := receive(t, done); got.Err != nil || !reflect.DeepEqual(got.Data, []map[string]string{row}) {
-			t.Errorf("%s: got %+v, want the answer and no error", command, got)
+			t.Errorf("result = %+v", got)
 		}
-	}
+	})
+
+	t.Run("EndsCommand settles without error line", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			spec         *request.ResponseSpec
+			notification string
+		}{
+			"upload_done": {uploadDoneSpec, "notify_s3ft_upload_done"},
+			"delete":      {deleteSpec, "notify_s3ft_delete"},
+			"rename":      {renameSpec, "notify_s3ft_rename"},
+		} {
+			tr := newReadyCommandTracker()
+			rc, done := tr.register(tc.spec, "", false)
+			tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
+			row := map[string]string{"success": "1", "return_code": strconv.FormatUint(uint64(rc), 10)}
+			tr.offerCorrelated(tc.notification, row)
+			if got := receive(t, done); got.Err != nil || !reflect.DeepEqual(got.Data, []map[string]string{row}) {
+				t.Errorf("%s: result = %+v", name, got)
+			}
+		}
+	})
 }
 
-func TestCommandTracker_S3ARefusedDeleteSettlesOnItsError(t *testing.T) {
-	tr := newReadyCommandTracker()
-	rc, done := tr.register(responseFor("s3ft_deletefile"), "", false)
-	tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
-	tr.resolve(rc, &teamspeak.ServerError{Code: errcode.PermissionsClientInsufficient}, 0)
+func TestCommandTracker_EndsCommandErrorsAndRouting(t *testing.T) {
+	deleteSpec := &request.ResponseSpec{Correlated: &request.Correlation{
+		Key: "return_code", Notifications: []string{"notify_s3ft_delete"}, EndsCommand: true,
+	}}
 
-	var serverErr *teamspeak.ServerError
-	if got := receive(t, done); !errors.As(got.Err, &serverErr) {
-		t.Errorf("result = %+v, want the server's error", got)
-	}
-}
+	t.Run("refused EndsCommand settles on server error", func(t *testing.T) {
+		tr := newReadyCommandTracker()
+		rc, done := tr.register(deleteSpec, "", false)
+		tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
+		tr.resolve(rc, &teamspeak.ServerError{Code: errcode.PermissionsClientInsufficient}, 0)
+		var serverErr *teamspeak.ServerError
+		if got := receive(t, done); !errors.As(got.Err, &serverErr) {
+			t.Errorf("result = %+v, want *ServerError", got)
+		}
+	})
 
-// Two deletes in flight: each answer goes to the command whose number it echoes.
-func TestCommandTracker_S3GivesEachAnswerToTheCommandItEchoes(t *testing.T) {
-	tr := newReadyCommandTracker()
-	first, firstDone := tr.register(responseFor("s3ft_deletefile"), "", false)
-	second, secondDone := tr.register(responseFor("s3ft_deletefile"), "", false)
-	tr.setCorrelation(first, strconv.FormatUint(uint64(first), 10))
-	tr.setCorrelation(second, strconv.FormatUint(uint64(second), 10))
-	a := map[string]string{"success": "0", "return_code": strconv.FormatUint(uint64(second), 10)}
-	b := map[string]string{"success": "1", "return_code": strconv.FormatUint(uint64(first), 10)}
-	tr.offerCorrelated("notify_s3ft_delete", a)
-	tr.offerCorrelated("notify_s3ft_delete", b)
-
-	if got := receive(t, firstDone).Data; !reflect.DeepEqual(got, []map[string]string{b}) {
-		t.Errorf("first = %v", got)
-	}
-	if got := receive(t, secondDone).Data; !reflect.DeepEqual(got, []map[string]string{a}) {
-		t.Errorf("second = %v", got)
-	}
-}
-
-func TestCommandTracker_S3IgnoresAnAnswerEchoingNoPendingCommand(t *testing.T) {
-	tr := newReadyCommandTracker()
-	rc, done := tr.register(responseFor("s3ft_upload_done_notification"), "", false)
-	tr.setCorrelation(rc, strconv.FormatUint(uint64(rc), 10))
-	other := map[string]string{"success": "1", "return_code": strconv.FormatUint(uint64(rc+1), 10)}
-	tr.offerCorrelated("notify_s3ft_upload_done", other)
-
-	select {
-	case got := <-done:
-		t.Errorf("settled on another command's answer: %+v", got)
-	default:
-	}
-	tr.unregister(rc)
+	t.Run("concurrent return_code routing and ignoring unknown return_code", func(t *testing.T) {
+		tr := newReadyCommandTracker()
+		first, firstDone := tr.register(deleteSpec, "", false)
+		second, secondDone := tr.register(deleteSpec, "", false)
+		tr.setCorrelation(first, strconv.FormatUint(uint64(first), 10))
+		tr.setCorrelation(second, strconv.FormatUint(uint64(second), 10))
+		tr.offerCorrelated("notify_s3ft_delete", map[string]string{"success": "1", "return_code": "99999"})
+		a := map[string]string{"success": "0", "return_code": strconv.FormatUint(uint64(second), 10)}
+		b := map[string]string{"success": "1", "return_code": strconv.FormatUint(uint64(first), 10)}
+		tr.offerCorrelated("notify_s3ft_delete", a)
+		tr.offerCorrelated("notify_s3ft_delete", b)
+		if got := receive(t, firstDone).Data; !reflect.DeepEqual(got, []map[string]string{b}) {
+			t.Errorf("first = %v", got)
+		}
+		if got := receive(t, secondDone).Data; !reflect.DeepEqual(got, []map[string]string{a}) {
+			t.Errorf("second = %v", got)
+		}
+	})
 }

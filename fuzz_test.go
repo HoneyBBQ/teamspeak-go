@@ -89,7 +89,6 @@ func readLists(ctx context.Context, c *Commands) {
 	_, _ = c.ListComplaints(ctx, ComplaintListOptions{})
 	_, _ = c.ListPrivilegeKeys(ctx)
 	_, _ = c.ListTempPasswords(ctx)
-	_, _ = c.ListActiveTransfers(ctx)
 	_, _ = c.ListBindings(ctx, BindingListOptions{})
 	_, _ = c.ListPermissions(ctx)
 	_, _ = c.ListChannelPermissions(ctx, 1, PermissionListOptions{})
@@ -106,7 +105,6 @@ func readLists(ctx context.Context, c *Commands) {
 	_, _ = c.FindChannels(ctx, "a")
 	_, _ = c.FindClientDatabase(ctx, "a")
 	_, _ = c.FindClientDatabaseByUID(ctx, "a")
-	_, _ = c.ListFiles(ctx, 1, "/", FileOptions{})
 }
 
 // readValues runs the typed commands that read one value, or one record, out
@@ -132,14 +130,11 @@ func readValues(ctx context.Context, c *Commands) {
 	_, _ = c.GetConnectionInfo(ctx)
 	_, _ = c.GetServerIDByPort(ctx, 9987)
 	_, _ = c.ViewLog(ctx, LogViewOptions{})
-	_, _ = c.GetFileInfo(ctx, 1, "/a", FileOptions{})
 }
 
 // readCreated runs the typed commands that answer with the id of what they
-// made, or with the key of a transfer.
+// made.
 func readCreated(ctx context.Context, c *Commands) {
-	_, _ = c.InitFileUpload(ctx, 1, "/a", 10, FileUploadOptions{})
-	_, _ = c.InitFileDownload(ctx, 1, "/a", FileDownloadOptions{})
 	_, _ = c.CreateServerGroup(ctx, "g", GroupRegular)
 	_, _ = c.CreateChannelGroup(ctx, "g", GroupRegular)
 	_, _ = c.CopyServerGroup(ctx, 1, 0, "g", GroupRegular)

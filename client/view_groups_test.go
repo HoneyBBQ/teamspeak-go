@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 )
@@ -312,9 +313,9 @@ func TestViewGroupsLoadedNeedsBothKinds(t *testing.T) {
 	cl.mu.Lock()
 	cl.resetForConnectLocked()
 	cl.mu.Unlock()
-	if v := cl.View(); v.GroupsLoaded || len(v.ServerGroups) != 0 || len(v.ChannelGroups) != 0 || len(v.Server) != 0 {
+	if v := cl.View(); v.GroupsLoaded || len(v.ServerGroups) != 0 || len(v.ChannelGroups) != 0 || len(v.Server.Raw) != 0 {
 		t.Errorf("after the reset: loaded %v, %d and %d groups, server %v",
-			v.GroupsLoaded, len(v.ServerGroups), len(v.ChannelGroups), v.Server)
+			v.GroupsLoaded, len(v.ServerGroups), len(v.ChannelGroups), v.Server.Raw)
 	}
 }
 
@@ -345,18 +346,18 @@ func TestViewServerFromRecordings(t *testing.T) {
 
 			feed(cl, lines[0])
 			v := cl.View()
-			if v.Status != ViewLoading || v.Server["virtualserver_name"] != c.serverName {
-				t.Fatalf("after initserver: %v, name %q", v.Status, v.Server["virtualserver_name"])
+			if v.Status != ViewLoading || v.Server.Name != c.serverName {
+				t.Fatalf("after initserver: %v, name %q", v.Status, v.Server.Name)
 			}
-			for name := range v.Server {
+			for name := range v.Server.Raw {
 				if !strings.HasPrefix(name, "virtualserver_") {
 					t.Errorf("the view holds %q", name)
 				}
 			}
-			if _, ok := v.Server["virtualserver_clientsonline"]; ok {
+			if _, ok := v.Server.Raw["virtualserver_clientsonline"]; ok {
 				t.Error("initserver put a counter in the view")
 			}
-			created := v.Server["virtualserver_created"]
+			created := v.Server.Raw["virtualserver_created"]
 			if created == "" {
 				t.Fatal("initserver has no virtualserver_created")
 			}
@@ -365,18 +366,19 @@ func TestViewServerFromRecordings(t *testing.T) {
 			// leaves what only initserver has.
 			feed(cl, lines[1])
 			v = cl.View()
-			if v.Server["virtualserver_created"] != created {
+			if v.Server.Raw["virtualserver_created"] != created {
 				t.Error("a key only initserver has was lost")
 			}
-			if v.Server["virtualserver_port"] != "9987" || v.Server["virtualserver_antiflood_points_tick_reduce"] != "65000" {
-				t.Errorf("the answer was not merged: port %q", v.Server["virtualserver_port"])
+			if v.Server.Raw["virtualserver_port"] != "9987" ||
+				v.Server.Raw["virtualserver_antiflood_points_tick_reduce"] != "65000" {
+				t.Errorf("the answer was not merged: port %q", v.Server.Raw["virtualserver_port"])
 			}
 			wantWelcome := "Welcome to TeamSpeak, check [URL]www.teamspeak.com[/URL] for latest information"
-			if v.Server["virtualserver_welcomemessage"] != wantWelcome {
-				t.Errorf("welcome message = %q", v.Server["virtualserver_welcomemessage"])
+			if v.Server.WelcomeMessage != wantWelcome {
+				t.Errorf("welcome message = %q", v.Server.WelcomeMessage)
 			}
 			for _, counter := range serverCounters {
-				if _, ok := v.Server[counter]; ok {
+				if _, ok := v.Server.Raw[counter]; ok {
 					t.Errorf("the view holds the counter %s", counter)
 				}
 			}
@@ -402,8 +404,9 @@ func TestViewServerSeedLeavesOutTheClientsOwnParameters(t *testing.T) {
 
 	v := cl.View()
 	want := teamspeak.Properties{"virtualserver_name": "Mine", "virtualserver_maxclients": "32"}
-	if !reflect.DeepEqual(v.Server, want) {
-		t.Errorf("Server = %v, want %v", v.Server, want)
+	if !reflect.DeepEqual(v.Server.Raw, want) || v.Server.Name != "Mine" ||
+		v.Server.MaxClients == nil || *v.Server.MaxClients != 32 {
+		t.Errorf("Server = %+v, want %v", v.Server, want)
 	}
 }
 
@@ -416,10 +419,10 @@ func TestViewServerNameIconAndBanner(t *testing.T) {
 		"virtualserver_version=3.13.8 virtualserver_capability_extensions=FILETIME aclid=3",
 		"channellist cid=1 cpid=0 channel_name=A channel_order=0", "channellistfinished")
 	settle(t, cl)
-	if v := cl.View(); v.ServerName() != "Before" || v.ServerIconID() != 0 || v.ServerBannerImageURL() != "" {
-		t.Errorf("after initserver: name %q, icon %d, banner %q", v.ServerName(), v.ServerIconID(), v.ServerBannerImageURL())
+	if v := cl.View(); v.Server.Name != "Before" || v.Server.IconID != 0 || v.Server.BannerImageURL != "" {
+		t.Errorf("after initserver: name %q, icon %d, banner %q", v.Server.Name, v.Server.IconID, v.Server.BannerImageURL)
 	}
-	if v := (ServerView{}); v.ServerName() != "" || v.ServerIconID() != 0 || v.ServerBannerImageURL() != "" {
+	if v := (ServerView{}); v.Server.Name != "" || v.Server.IconID != 0 || v.Server.BannerImageURL != "" {
 		t.Error("an empty view names a server")
 	}
 	caps := cl.ServerCapabilities()
@@ -427,28 +430,82 @@ func TestViewServerNameIconAndBanner(t *testing.T) {
 	feed(cl, `notifyserveredited reasonid=10 invokerid=5 invokername=admin invokeruid=u5 virtualserver_name=Renamed `+
 		`virtualserver_icon_id=-1528016466 virtualserver_hostbanner_gfx_url=\shttps:\/\/example.com\/banner.png\s`)
 	v := cl.View()
-	if v.ServerName() != "Renamed" {
-		t.Errorf("ServerName = %q", v.ServerName())
+	if v.Server.Name != "Renamed" {
+		t.Errorf("Server.Name = %q", v.Server.Name)
 	}
 	// The server sends the CRC32 as a signed 32-bit number; the icon file is
 	// named by the unsigned one.
-	if v.ServerIconID() != 2766950830 {
-		t.Errorf("ServerIconID = %d, want 2766950830", v.ServerIconID())
+	if v.Server.IconID != 2766950830 {
+		t.Errorf("Server.IconID = %d, want 2766950830", v.Server.IconID)
 	}
-	if v.ServerBannerImageURL() != "https://example.com/banner.png" {
-		t.Errorf("ServerBannerImageURL = %q, want it trimmed", v.ServerBannerImageURL())
+	if v.Server.BannerImageURL != "https://example.com/banner.png" {
+		t.Errorf("Server.BannerImageURL = %q, want it trimmed", v.Server.BannerImageURL)
 	}
 	if !reflect.DeepEqual(cl.ServerCapabilities(), caps) {
 		t.Errorf("ServerCapabilities changed with the edit: %+v, was %+v", cl.ServerCapabilities(), caps)
 	}
 
 	feed(cl, "notifyserveredited virtualserver_icon_id=2766950830")
-	if got := cl.View().ServerIconID(); got != 2766950830 {
-		t.Errorf("ServerIconID of the unsigned form = %d", got)
+	if got := cl.View().Server.IconID; got != 2766950830 {
+		t.Errorf("Server.IconID of the unsigned form = %d", got)
 	}
 	feed(cl, "notifyserveredited virtualserver_icon_id=x")
-	if got := cl.View().ServerIconID(); got != 0 {
-		t.Errorf("ServerIconID of garbage = %d, want 0", got)
+	if got := cl.View().Server.IconID; got != 0 {
+		t.Errorf("Server.IconID of garbage = %d, want 0", got)
+	}
+}
+
+func TestViewServerTypedFieldsAndClone(t *testing.T) {
+	cl := connecting(t)
+	feed(cl, `initserver aclid=3 virtualserver_name=Lab virtualserver_name_phonetic=LabPh `+
+		`virtualserver_icon_id=-1528016466 virtualserver_hostbanner_url=https:\/\/b.example `+
+		`virtualserver_hostbanner_gfx_url=\shttps:\/\/b.example\/img.png\s `+
+		`virtualserver_hostbanner_mode=2 virtualserver_hostbanner_gfx_interval=60 `+
+		`virtualserver_welcomemessage=Hi virtualserver_maxclients=64 virtualserver_reserved_slots=4 `+
+		`virtualserver_codec_encryption_mode=2 virtualserver_hostmessage=Notice `+
+		`virtualserver_hostmessage_mode=2 virtualserver_hostbutton_tooltip=Site `+
+		`virtualserver_hostbutton_url=https:\/\/h.example `+
+		`virtualserver_hostbutton_gfx_url=\shttps:\/\/h.example\/btn.png\s `+
+		`virtualserver_default_server_group=8 virtualserver_default_channel_group=9 `+
+		`virtualserver_default_channel_admin_group=5 virtualserver_future_flag=yes`)
+
+	s := cl.View().Server
+	bannerMode := teamspeak.BannerModeAdjustKeepAspect
+	interval := 60 * time.Second
+	maxClients, reserved := int32(64), int32(4)
+	codecMode := teamspeak.CodecEncryptionModeForcedOn
+	msgMode := teamspeak.HostMessageModal
+	want := ViewServer{
+		BannerMode: &bannerMode, BannerInterval: &interval,
+		MaxClients: &maxClients, ReservedSlots: &reserved,
+		CodecEncryptionMode: &codecMode, HostMessageMode: &msgMode,
+		Raw: s.Raw, Name: "Lab", PhoneticName: "LabPh",
+		BannerURL: "https://b.example", BannerImageURL: "https://b.example/img.png",
+		WelcomeMessage: "Hi", HostMessage: "Notice",
+		HostButtonTooltip: "Site", HostButtonURL: "https://h.example",
+		HostButtonImageURL: "https://h.example/btn.png",
+		DefaultServerGroup: 8, DefaultChannelGroup: 9, DefaultChannelAdminGroup: 5,
+		IconID: 2766950830,
+	}
+	if !reflect.DeepEqual(s, want) || s.Raw["virtualserver_future_flag"] != "yes" {
+		t.Fatalf("ViewServer = %+v, want %+v", s, want)
+	}
+
+	// Clone isolates both pointer fields and Raw map.
+	cp := s.Clone()
+	*cp.MaxClients = 999
+	cp.Raw["virtualserver_future_flag"] = "mutated"
+	if *s.MaxClients != 64 || s.Raw["virtualserver_future_flag"] != "yes" {
+		t.Error("ViewServer.Clone mutated original")
+	}
+
+	// Malformed numeric properties yield nil typed fields while staying in Raw.
+	feed(cl, "notifyserverupdated virtualserver_maxclients=notanumber virtualserver_hostbanner_gfx_interval=-5")
+	bad := cl.View().Server
+	if bad.MaxClients != nil || bad.BannerInterval != nil ||
+		bad.Raw["virtualserver_maxclients"] != "notanumber" ||
+		bad.Raw["virtualserver_hostbanner_gfx_interval"] != "-5" {
+		t.Errorf("malformed numeric handling: %+v", bad)
 	}
 }
 
@@ -463,8 +520,8 @@ func TestViewServerFollowsEditsAndAnswers(t *testing.T) {
 	// An edit names the setting it changed, with the value it has now.
 	before := rev()
 	feed(cl, "notifyserveredited reasonid=10 invokerid=5 invokername=admin invokeruid=u5 virtualserver_name=After")
-	if v := cl.View(); v.Server["virtualserver_name"] != "After" || v.Revision != before+1 {
-		t.Errorf("after the edit: %q, revision %d from %d", v.Server["virtualserver_name"], v.Revision, before)
+	if v := cl.View(); v.Server.Name != "After" || v.Revision != before+1 {
+		t.Errorf("after the edit: %q, revision %d from %d", v.Server.Name, v.Revision, before)
 	}
 
 	// An edit that names nothing changes nothing; neither does a repeat.
@@ -474,7 +531,7 @@ func TestViewServerFollowsEditsAndAnswers(t *testing.T) {
 	if rev() != before {
 		t.Errorf("the revision moved from %d to %d", before, rev())
 	}
-	if got := cl.View().Server["virtualserver_welcomemessage"]; got != "Hello" {
+	if got := cl.View().Server.WelcomeMessage; got != "Hello" {
 		t.Errorf("welcome message = %q", got)
 	}
 
@@ -484,16 +541,16 @@ func TestViewServerFollowsEditsAndAnswers(t *testing.T) {
 		"virtualserver_clientsonline=3 virtualserver_uptime=900 virtualserver_total_ping=12.5 "+
 		"virtualserver_future_setting=1 return_code=7")
 	v := cl.View()
-	if v.Server["virtualserver_welcomemessage"] != "Changed in silence" || v.Server["virtualserver_maxclients"] != "64" {
-		t.Errorf("the answer was not merged: %v", v.Server)
+	if v.Server.WelcomeMessage != "Changed in silence" || v.Server.MaxClients == nil || *v.Server.MaxClients != 64 {
+		t.Errorf("the answer was not merged: %+v", v.Server)
 	}
-	if v.Server["virtualserver_name"] != "After" || v.Server["virtualserver_future_setting"] != "1" {
-		t.Errorf("a key was lost or dropped: %v", v.Server)
+	if v.Server.Name != "After" || v.Server.Raw["virtualserver_future_setting"] != "1" {
+		t.Errorf("a key was lost or dropped: %+v", v.Server)
 	}
 	for _, key := range []string{
 		"virtualserver_clientsonline", "virtualserver_uptime", "virtualserver_total_ping", "return_code",
 	} {
-		if _, ok := v.Server[key]; ok {
+		if _, ok := v.Server.Raw[key]; ok {
 			t.Errorf("the view holds %s", key)
 		}
 	}
@@ -506,7 +563,7 @@ func TestViewServerFollowsEditsAndAnswers(t *testing.T) {
 	// A stale view takes none.
 	cl.handleConnectionClosed(cl.handler, errDropped)
 	feed(cl, "notifyserveredited reasonid=10 virtualserver_name=Late")
-	if got := cl.View().Server["virtualserver_name"]; got != "After" {
+	if got := cl.View().Server.Name; got != "After" {
 		t.Errorf("a stale view took %q", got)
 	}
 }
@@ -517,15 +574,15 @@ func TestViewServerAndGroupsAreCopies(t *testing.T) {
 		serverGroupLine("1=A", "2=B"), channelGroupLine("1=X"))
 
 	v := cl.View()
-	v.Server["virtualserver_name"] = "scribble"
+	v.Server.Raw["virtualserver_name"] = "scribble"
 	v.ServerGroups[0].Name = "scribble"
 	v.ChannelGroups[0].Name = "scribble"
 	slices.Reverse(v.ServerGroups)
 
 	again := cl.View()
-	if again.Server["virtualserver_name"] != "Mine" || again.ServerGroups[0].Name != "A" ||
-		again.ChannelGroups[0].Name != "X" {
-		t.Errorf("a change to a view reached the next: %v, %+v, %+v", again.Server, again.ServerGroups, again.ChannelGroups)
+	if again.Server.Name != "Mine" || again.Server.Raw["virtualserver_name"] != "Mine" ||
+		again.ServerGroups[0].Name != "A" || again.ChannelGroups[0].Name != "X" {
+		t.Errorf("a change to a view reached the next: %+v, %+v, %+v", again.Server, again.ServerGroups, again.ChannelGroups)
 	}
 	if g, ok := again.ServerGroup(2); !ok || g.Name != "B" {
 		t.Errorf("ServerGroup(2) = %+v, %v", g, ok)
@@ -835,7 +892,8 @@ func TestViewGroupsAndServerCanBeReadWhilePacketsAreHandled(t *testing.T) {
 				for _, g := range v.ServerGroups {
 					_, _ = v.ServerGroup(g.ID)
 				}
-				_ = v.Server["virtualserver_name"]
+				_ = v.Server.Name
+				_ = v.Server.Raw["virtualserver_name"]
 			}
 		})
 	}

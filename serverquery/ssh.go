@@ -11,6 +11,7 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
+	"github.com/honeybbq/teamspeak-go/internal/discovery"
 	engine "github.com/honeybbq/teamspeak-go/internal/serverquery"
 	"github.com/honeybbq/teamspeak-go/internal/sshalgo"
 )
@@ -194,6 +195,12 @@ func newSSHDialer(addr, user, password string, options SSHOptions) sshDialer {
 func (d sshDialer) SupportsNotifications() bool { return true }
 
 func (d sshDialer) String() string { return "ssh " + d.user + "@" + d.addr }
+
+func (d sshDialer) remoteHost() string {
+	host, _ := discovery.SplitHostPortOrDefault(d.addr, "10022")
+
+	return host
+}
 
 // credentialError refuses a login that is not a complete account login, naming
 // SSHGuest for the case where a guest is what was meant.

@@ -145,6 +145,10 @@ func (d webDialer) SupportsNotifications() bool { return false }
 // String names the transport by its base URL, never the api key.
 func (d webDialer) String() string { return "web " + withoutUserinfo(d.baseURL) }
 
+// remoteHost returns "" for WebQuery: the server refuses classic file transfer
+// commands over HTTP, and an HTTP base URL is not a direct file-transfer host.
+func (d webDialer) remoteHost() string { return "" }
+
 // withoutUserinfo is rawURL without a user or password a caller put in it,
 // which a name for the transport, or its stats, must not carry.
 func withoutUserinfo(rawURL string) string {

@@ -860,7 +860,7 @@ func requireGroupsAndServerInOrder(t *testing.T, v ServerView) {
 	if !ascending(serverGroupIDs(v.ServerGroups)) || !ascending(channelGroupIDs(v.ChannelGroups)) {
 		t.Fatalf("the groups are not in ascending id: %v, %v", v.ServerGroups, v.ChannelGroups)
 	}
-	for name := range v.Server {
+	for name := range v.Server.Raw {
 		if !strings.HasPrefix(name, serverPropertyPrefix) {
 			t.Fatalf("the view holds the setting %q", name)
 		}

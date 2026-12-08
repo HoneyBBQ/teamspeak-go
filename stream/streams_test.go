@@ -12,7 +12,6 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
-	"github.com/honeybbq/teamspeak-go/notify"
 )
 
 func TestUnsupportedServer_RefusesPublishAndWatchBeforeSendingAnything(t *testing.T) {
@@ -187,9 +186,9 @@ func TestDiscovery_LearnsEveryStreamOfAClientOneNotificationEachAndToleratesAnEm
 	run(t, func(t *testing.T, e *env) {
 		var started collector[Info]
 		e.s.OnStarted(started.add)
-		e.h.notify(notify.StreamInfo, map[string]string{"clid": "7", "id": "a", "name": "one", "return_code": "4"})
-		e.h.notify(notify.StreamInfo, map[string]string{"clid": "7", "id": "b", "name": "two"})
-		e.h.notify(notify.StreamInfo, map[string]string{"return_code": "5"})
+		e.h.notify(NotifyStreamInfo, map[string]string{"clid": "7", "id": "a", "name": "one", "return_code": "4"})
+		e.h.notify(NotifyStreamInfo, map[string]string{"clid": "7", "id": "b", "name": "two"})
+		e.h.notify(NotifyStreamInfo, map[string]string{"return_code": "5"})
 		e.settle()
 		if got := started.all(); len(got) != 2 || got[0].ID != "a" || got[1].ID != "b" {
 			t.Errorf("started = %+v", got)
@@ -245,9 +244,9 @@ func TestKnownStreams_MergesTheAnnouncementAndTheInfoAndReportsAChangeAsUpdated(
 		var started, updated collector[Info]
 		e.s.OnStarted(started.add)
 		e.s.OnUpdated(updated.add)
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
-		e.h.notify(notify.StreamInfo, map[string]string{"id": "a", "viewer": "2"})
-		e.h.notify(notify.StreamInfo, map[string]string{"id": "a", "viewer": "2"})
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamInfo, map[string]string{"id": "a", "viewer": "2"})
+		e.h.notify(NotifyStreamInfo, map[string]string{"id": "a", "viewer": "2"})
 		e.settle()
 		if started.len() != 1 || updated.len() != 1 {
 			t.Fatalf("started %d, updated %d", started.len(), updated.len())
@@ -269,9 +268,9 @@ func TestKnownStreams_KeepsTheOtherStreamsOfAClientWhenOneStops(t *testing.T) {
 	run(t, func(t *testing.T, e *env) {
 		var stopped collector[StoppedEvent]
 		e.s.OnStopped(stopped.add)
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
-		e.h.notify(notify.StreamStarted, announcement("b", 5))
-		e.h.notify(notify.StreamStopped, map[string]string{"id": "a", "clid": "5", "reason": "3"})
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamStarted, announcement("b", 5))
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": "a", "clid": "5", "reason": "3"})
 		e.settle()
 		got := stopped.all()
 		if len(got) != 1 || got[0].Info.ID != "a" || got[0].Cause != EndCauseServer || got[0].Reason != 3 {
@@ -285,7 +284,7 @@ func TestKnownStreams_KeepsTheOtherStreamsOfAClientWhenOneStops(t *testing.T) {
 
 func TestKnownStreams_KeepsAStreamWhenItsPublisherChangesChannelOrLeavesView(t *testing.T) {
 	run(t, func(t *testing.T, e *env) {
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
 		e.h.leave(5)
 		e.settle()
 		time.Sleep(10 * time.Second)
@@ -300,10 +299,10 @@ func TestKnownStreams_ReportsAViewerJoiningAndLeaving(t *testing.T) {
 		var joined, left collector[ViewerEvent]
 		e.s.OnViewerJoined(joined.add)
 		e.s.OnViewerLeft(left.add)
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
-		e.h.notify(notify.StreamClientJoined, map[string]string{"id": "a", "clid": "9"})
-		e.h.notify(notify.StreamClientLeft, map[string]string{"id": "a", "clid": "9"})
-		e.h.notify(notify.StreamClientJoined, map[string]string{"id": "unknown", "clid": "9"})
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamClientJoined, map[string]string{"id": "a", "clid": "9"})
+		e.h.notify(NotifyStreamClientLeft, map[string]string{"id": "a", "clid": "9"})
+		e.h.notify(NotifyStreamClientJoined, map[string]string{"id": "unknown", "clid": "9"})
 		e.settle()
 		if joined.len() != 1 || left.len() != 1 || joined.all()[0].ClientID != 9 || joined.all()[0].Info.ID != "a" {
 			t.Errorf("joined %+v, left %+v", joined.all(), left.all())
@@ -313,7 +312,7 @@ func TestKnownStreams_ReportsAViewerJoiningAndLeaving(t *testing.T) {
 
 func TestKnownStreams_HandsOutCopies(t *testing.T) {
 	run(t, func(t *testing.T, e *env) {
-		e.h.notify(notify.StreamStarted, announcement("a", 5))
+		e.h.notify(NotifyStreamStarted, announcement("a", 5))
 		e.settle()
 		got := e.s.List()
 		*got[0].Bitrate = 1
@@ -438,7 +437,7 @@ func TestPublish_DoesNotTakeAnotherClientsStreamForItsOwn(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { _, err := e.s.Publish(t.Context(), PublishOptions{Name: "Demo"}); done <- err }()
 		e.settle()
-		e.h.notify(notify.StreamStarted, announcement("foreign", 9))
+		e.h.notify(NotifyStreamStarted, announcement("foreign", 9))
 		e.settle()
 		select {
 		case err := <-done:
@@ -592,14 +591,14 @@ func TestPublishGivingUp_DoesNotBringAStoppedOrphanBackWithALaterRowAboutIt(t *t
 		giveUp(t, e)
 		e.h.announce(t, announcement("late", 1), 0)
 		e.settle()
-		e.h.notify(notify.StreamInfo, map[string]string{"id": "late", "clid": "1", "name": "Demo"})
+		e.h.notify(NotifyStreamInfo, map[string]string{"id": "late", "clid": "1", "name": "Demo"})
 		e.settle()
 		if len(e.s.List()) != 0 {
 			t.Errorf("List = %+v", e.s.List())
 		}
 		// Its stop ends the memory of it.
-		e.h.notify(notify.StreamStopped, map[string]string{"id": "late"})
-		e.h.notify(notify.StreamInfo, map[string]string{"id": "late", "clid": "1"})
+		e.h.notify(NotifyStreamStopped, map[string]string{"id": "late"})
+		e.h.notify(NotifyStreamInfo, map[string]string{"id": "late", "clid": "1"})
 		e.settle()
 		if len(e.s.List()) != 1 {
 			t.Errorf("List = %+v", e.s.List())
@@ -623,7 +622,7 @@ func TestPublishGivingUp_LeavesAStreamAnnouncedAfterTheWindowForGood(t *testing.
 		giveUp(t, e)
 		time.Sleep(6 * time.Second)
 		e.settle()
-		e.h.notify(notify.StreamStarted, announcement("too-late", 1))
+		e.h.notify(NotifyStreamStarted, announcement("too-late", 1))
 		e.settle()
 		if got := e.h.commands("stopstream"); len(got) != 0 {
 			t.Errorf("stops = %v", got)

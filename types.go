@@ -1,10 +1,6 @@
 package teamspeak
 
-import (
-	"fmt"
-	"log/slog"
-	"time"
-)
+import "time"
 
 // Properties are a server's raw properties, by their wire names, unescaped,
 // as it sent them: the open-ended answers — serverinfo, clientinfo, hostinfo,
@@ -184,100 +180,4 @@ type ClientEntry struct {
 	// IsStreaming reports a client that is streaming (client_is_streaming);
 	// TeamSpeak 6 only, and no list brings it.
 	IsStreaming *bool
-}
-
-// FileUploadInfo represents the information received when an upload is initialized.
-//
-// String, GoString and LogValue redact the file transfer key, so the value can reach fmt
-// and log/slog safely. encoding/json does not: the file transfer key is the caller's own
-// data, which they may need to store, so json.Marshal includes it.
-type FileUploadInfo struct {
-	// FileTransferKey is the key that authorizes the transfer on the file
-	// transfer port (ftkey).
-	FileTransferKey string
-	// Size is the file's whole size in bytes, as the negotiation declared it.
-	Size uint64
-	// SeekPosition is where the upload continues from, in bytes: 0 for a new
-	// file, and with Resume the size of the partial file the server holds
-	// (seekpos). The data to send is the file from here on.
-	SeekPosition uint64
-	// ClientFileTransferID is the id the client chose for the transfer
-	// (clientftfid).
-	ClientFileTransferID ClientFileTransferID
-	// ServerFileTransferID is the id the server assigned (serverftfid).
-	ServerFileTransferID ServerFileTransferID
-	// Port is the file transfer port to connect to (port), on the host the
-	// connection to the server uses.
-	Port uint16
-}
-
-// FileDownloadInfo represents the information received when a download is initialized.
-//
-// String, GoString and LogValue redact the file transfer key, so the value can reach fmt
-// and log/slog safely. encoding/json does not: the file transfer key is the caller's own
-// data, which they may need to store, so json.Marshal includes it.
-type FileDownloadInfo struct {
-	// FileTransferKey is the key that authorizes the transfer on the file
-	// transfer port (ftkey).
-	FileTransferKey string
-	// Size is the file's whole size in bytes (size), whatever SeekPosition is.
-	Size uint64
-	// SeekPosition is where the download starts from, in bytes, as it was
-	// asked for: the server sends the file from here to its end, Size less
-	// this many bytes.
-	SeekPosition uint64
-	// ClientFileTransferID is the id the client chose for the transfer
-	// (clientftfid).
-	ClientFileTransferID ClientFileTransferID
-	// ServerFileTransferID is the id the server assigned (serverftfid).
-	ServerFileTransferID ServerFileTransferID
-	// Port is the file transfer port to connect to (port), on the host the
-	// connection to the server uses.
-	Port uint16
-}
-
-// String describes the negotiation without its key, which is what lets anyone
-// holding it transfer the file.
-func (i FileUploadInfo) String() string {
-	return fmt.Sprintf(
-		"{Port:%d Size:%d SeekPosition:%d ClientFileTransferID:%d ServerFileTransferID:%d FileTransferKey:redacted}",
-		i.Port, i.Size, i.SeekPosition, i.ClientFileTransferID, i.ServerFileTransferID)
-}
-
-// GoString is String, so %#v redacts too.
-func (i FileUploadInfo) GoString() string { return i.String() }
-
-// LogValue describes the negotiation to log/slog without its key.
-func (i FileUploadInfo) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.Uint64("port", uint64(i.Port)),
-		slog.Uint64("size", i.Size),
-		slog.Uint64("seek_position", i.SeekPosition),
-		slog.Uint64("client_file_transfer_id", uint64(i.ClientFileTransferID)),
-		slog.Uint64("server_file_transfer_id", uint64(i.ServerFileTransferID)),
-		slog.String("file_transfer_key", "redacted"),
-	)
-}
-
-// String describes the negotiation without its key, which is what lets anyone
-// holding it transfer the file.
-func (i FileDownloadInfo) String() string {
-	return fmt.Sprintf(
-		"{Port:%d Size:%d SeekPosition:%d ClientFileTransferID:%d ServerFileTransferID:%d FileTransferKey:redacted}",
-		i.Port, i.Size, i.SeekPosition, i.ClientFileTransferID, i.ServerFileTransferID)
-}
-
-// GoString is String, so %#v redacts too.
-func (i FileDownloadInfo) GoString() string { return i.String() }
-
-// LogValue describes the negotiation to log/slog without its key.
-func (i FileDownloadInfo) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.Uint64("port", uint64(i.Port)),
-		slog.Uint64("size", i.Size),
-		slog.Uint64("seek_position", i.SeekPosition),
-		slog.Uint64("client_file_transfer_id", uint64(i.ClientFileTransferID)),
-		slog.Uint64("server_file_transfer_id", uint64(i.ServerFileTransferID)),
-		slog.String("file_transfer_key", "redacted"),
-	)
 }

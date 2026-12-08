@@ -57,30 +57,36 @@ languages differ:
   `On...` methods are inert there: they return a function that removes nothing,
   and the client logs one warning per method.
 - **Transport seams.** Go's `client.WithPacketConn` takes a `net.PacketConn` for
-  the voice session and `FileTransferOptions.Dialer` a `FileTransferDialer` for a
-  file transfer; JavaScript's `socketFactory` returns a `DatagramSocket` and its
-  `fileTransferSocketFactory` a `Duplex` stream.
-- **S3 file transfer.** Go's `S3TransferOptions.HTTPClient` takes an
-  `*http.Client` where JavaScript takes a `fetch`. `UploadS3File` takes
-  `[]byte`, and a stream goes through `InitS3FileUpload`, `UploadS3FileData`
-  (returning `S3UploadResult{ETag}`) and `CompleteS3FileUpload` (taking
-  `CompleteS3UploadOptions`); JavaScript's `uploadS3File` also takes a `Blob`
-  or a `Readable` of a declared size. `DownloadS3File` holds at most 64 MiB by
-  default, as `DownloadFile` does; JavaScript holds 256 MiB, as its
-  `downloadFile` does. JavaScript's `deleteS3File` takes one path or a list;
-  Go's `DeleteS3File` takes one and `DeleteS3Files` a slice. The S3 avatar and
-  icon functions take `S3TransferOptions` where they reach the storage, as the
-  classic Go avatar functions take `FileTransferOptions`; `RemoveS3Avatar` and
-  `RemoveS3Icon` take `S3RemoveOptions`, since their delete goes through the
-  server.
+  the voice session and `classic.TransferOptions.Dialer` a `classic.Dialer` for
+  classic file transfers; JavaScript's `socketFactory` returns a
+  `DatagramSocket` and its `fileTransferSocketFactory` a `Duplex` stream.
+- **File transfer packages.** Go splits classic TCP file transfer into the
+  stable `file/classic` package (`classic.New(c, classic.Options{})`) and
+  TeamSpeak 6 S3 file transfer into the experimental `file/s3` package
+  (`s3.New(c, s3.Options{})`), so transport dependencies and defaults bind once
+  at construction and each package has concise method names (`Upload`,
+  `Download`, `List`, `Delete`, `Rename`, `UploadAvatar`, `UploadIcon`). Both
+  default to 64 MiB for in-memory `Download` (JavaScript defaults to 256 MiB).
+  In `file/s3`, `TransferOptions.HTTPClient` takes an `*http.Client` where
+  JavaScript takes a `fetch`, `https://` is enforced by default
+  (`AllowInsecureHTTP: true` opts into plain `http://` for local labs),
+  redirects are never followed, and ambient cookie jars are stripped.
+  `Upload` takes `[]byte`, and a stream goes through `InitUpload`,
+  `UploadData` (returning `UploadResult{ETag}`) and `CompleteUpload` (taking
+  `CompleteUploadOptions`). `Delete` takes one path and `DeleteFiles` a slice.
+  Icons on S3 live at `/icons/icon_<id>` (`s3.IconPath`), while classic TCP
+  stores them at `/icon_<id>` (`classic.IconPath`), with `teamspeak.IconFileName`
+  returning the bare `"icon_<id>"`.
 - **`ServerFamilyUnknown`.** Go's `ServerFamilyUnknown` is the zero `""` string
   (its `String()` returns `"unknown"`), so a zero-initialized
   `ServerCapabilities` is unknown without a constructor; JavaScript uses
   `"unknown"`.
-- **`SetQueryLogin`.** Go's `SetQueryLogin` returns a `QueryLoginCreated`
-  (`Name` and `Password`, with `String` and `LogValue` redacting the password,
-  matching `AddQueryLogin`); JavaScript's `setQueryLogin` returns the generated
-  password `string`.
+- **`SetQueryLogin` and query logins.** `client.Client.SetQueryLogin` returns a
+  `client.QueryLoginCreated` (`Name` and `Password`, with `String`, `GoString`
+  and `LogValue` redacting the password); JavaScript's `setQueryLogin` returns
+  the generated password `string`. `AddQueryLogin`, `ListQueryLogins` and
+  `DeleteQueryLogin` live on `serverquery.Client` (the ServerQuery-only
+  administrative surface).
 - **`Request.Encode`.** Go's `NewCommands(Executor)` passes a `teamspeak.Request`
   whose `Encode(encodePassword)` renders the wire command line while `String`,
   `GoString` and `LogValue` redact to the command name; JavaScript's command

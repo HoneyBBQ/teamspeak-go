@@ -20,46 +20,23 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/file/classic"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
-
-// fileClient is what both the query client and the voice client offer.
-type fileClient interface {
-	CreateDirectory(ctx context.Context, cid teamspeak.ChannelID, dir string, opts teamspeak.FileOptions) error
-	UploadFile(
-		ctx context.Context, host string, cid teamspeak.ChannelID, path string, data []byte,
-		opts teamspeak.UploadFileOptions,
-	) error
-	DownloadFile(
-		ctx context.Context, host string, cid teamspeak.ChannelID, path string, opts teamspeak.DownloadFileOptions,
-	) ([]byte, error)
-	ListFilesRecursive(
-		ctx context.Context, cid teamspeak.ChannelID, path string, opts teamspeak.RecursiveFilesOptions,
-	) ([]teamspeak.FileTreeEntry, error)
-	InitFileUpload(
-		ctx context.Context, cid teamspeak.ChannelID, path string, size uint64, opts teamspeak.FileUploadOptions,
-	) (*teamspeak.FileUploadInfo, error)
-	GetFileInfo(
-		ctx context.Context, cid teamspeak.ChannelID, path string, opts teamspeak.FileOptions,
-	) (teamspeak.FileEntry, error)
-	StopFileTransfer(
-		ctx context.Context, id teamspeak.ServerFileTransferID, opts teamspeak.FileTransferStopOptions,
-	) error
-}
 
 // waitForFiles lists recursively until the server shows want, the sizes
 // included.
 func waitForFiles(
-	ctx context.Context, t *testing.T, c fileClient, cid teamspeak.ChannelID, want map[string]uint64,
-) []teamspeak.FileTreeEntry {
+	ctx context.Context, t *testing.T, ft *classic.Files, cid teamspeak.ChannelID, want map[string]uint64,
+) []classic.TreeEntry {
 	t.Helper()
-	var got []teamspeak.FileTreeEntry
+	var got []classic.TreeEntry
 	deadline := time.Now().Add(15 * time.Second)
 	for {
 		var err error
-		got, err = c.ListFilesRecursive(ctx, cid, "/", teamspeak.RecursiveFilesOptions{})
+		got, err = ft.ListRecursive(ctx, cid, "/", classic.RecursiveOptions{})
 		if err != nil && !errors.Is(err, errcode.DatabaseEmptyResult) {
-			t.Fatalf("ListFilesRecursive: %v", err)
+			t.Fatalf("ListRecursive: %v", err)
 		}
 		have := map[string]uint64{}
 		for _, e := range got {
@@ -77,13 +54,14 @@ func waitForFiles(
 }
 
 //nolint:funlen // one scenario, step by step
-func runFileTransfers(t *testing.T, actor fileClient, c *serverquery.Client) {
+func runFileTransfers(t *testing.T, actor *classic.Files, host string, c *serverquery.Client) {
 	t.Helper()
 	ctx := adminCtx(t)
 	cid := scratchChannel(t, c, "ts-go-oneshot-")
-	opts := teamspeak.UploadFileOptions{Overwrite: true}
+	adminFT := classic.New(c, classic.Options{})
+	opts := classic.UploadOptions{Overwrite: true}
 
-	err := actor.CreateDirectory(ctx, cid, "/docs", teamspeak.FileOptions{})
+	err := actor.CreateDirectory(ctx, cid, "/docs", classic.FileOptions{})
 	skipOutOfScope(t, err, "CreateDirectory")
 	skipUnlessAllowed(t, err, "CreateDirectory")
 	if err != nil {
@@ -91,7 +69,7 @@ func runFileTransfers(t *testing.T, actor fileClient, c *serverquery.Client) {
 	}
 	cleanup(t, "the files", func(ctx context.Context) error {
 		names := []string{"/docs", "/top.txt", "/whole.bin", "/part.bin", "/short.bin", "/long.bin", "/stopped.bin"}
-		delErr := c.DeleteFile(ctx, cid, names, teamspeak.FileOptions{})
+		delErr := adminFT.Delete(ctx, cid, names, classic.FileOptions{})
 		if delErr != nil && !errors.Is(delErr, errcode.FileNotFound) && !errors.Is(delErr, errcode.FileInvalidPath) &&
 			serverCode(delErr) != 5120 {
 			return delErr
@@ -99,22 +77,21 @@ func runFileTransfers(t *testing.T, actor fileClient, c *serverquery.Client) {
 
 		return nil
 	})
-	err = actor.CreateDirectory(ctx, cid, "/docs/inner", teamspeak.FileOptions{})
+	err = actor.CreateDirectory(ctx, cid, "/docs/inner", classic.FileOptions{})
 	if err != nil {
 		t.Fatalf("CreateDirectory under it: %v", err)
 	}
 
-	// A file with every byte value, larger than one transfer chunk.
 	big := make([]byte, 100<<10)
 	for i := range big {
 		big[i] = byte(i)
 	}
 	files := map[string][]byte{"/top.txt": []byte("hello"), "/docs/a.bin": big, "/docs/inner/b.txt": []byte("deep")}
 	for path, data := range files {
-		err = actor.UploadFile(ctx, transferHost, cid, path, data, opts)
-		skipUnlessAllowed(t, err, "UploadFile")
+		err = actor.Upload(ctx, cid, path, data, opts)
+		skipUnlessAllowed(t, err, "Upload")
 		if err != nil {
-			t.Fatalf("UploadFile %s: %v", path, err)
+			t.Fatalf("Upload %s: %v", path, err)
 		}
 	}
 
@@ -122,9 +99,8 @@ func runFileTransfers(t *testing.T, actor fileClient, c *serverquery.Client) {
 		"/top.txt": 5, "/docs": 0, "/docs/a.bin": uint64(len(big)), "/docs/inner": 0, "/docs/inner/b.txt": 4,
 	}
 	listed := waitForFiles(ctx, t, actor, cid, want)
-	// A directory is listed before what it holds.
 	index := func(path string) int {
-		return slices.IndexFunc(listed, func(e teamspeak.FileTreeEntry) bool { return e.Path == path })
+		return slices.IndexFunc(listed, func(e classic.TreeEntry) bool { return e.Path == path })
 	}
 	if index("/docs") > index("/docs/a.bin") || index("/docs/inner") > index("/docs/inner/b.txt") {
 		t.Errorf("the listing is %v, want each directory before its contents", listed)
@@ -136,29 +112,26 @@ func runFileTransfers(t *testing.T, actor fileClient, c *serverquery.Client) {
 	}
 
 	for path, data := range files {
-		got, dlErr := actor.DownloadFile(ctx, transferHost, cid, path, teamspeak.DownloadFileOptions{})
+		got, dlErr := actor.Download(ctx, cid, path, classic.DownloadOptions{})
 		if dlErr != nil || !bytes.Equal(got, data) {
-			t.Errorf("DownloadFile %s = %d bytes, %v, want the %d uploaded", path, len(got), dlErr, len(data))
+			t.Errorf("Download %s = %d bytes, %v, want the %d uploaded", path, len(got), dlErr, len(data))
 		}
 	}
 
 	assertRecursiveBounds(ctx, t, actor, cid)
-	assertTransferRefusals(ctx, t, actor, c, cid)
-	assertResumeAndSizes(ctx, t, actor, c, cid)
-	assertTransfersThatDoNotComplete(ctx, t, actor, c, cid)
+	assertTransferRefusals(ctx, t, actor, adminFT, cid)
+	assertResumeAndSizes(ctx, t, actor, host, adminFT, cid)
+	assertTransfersThatDoNotComplete(ctx, t, actor, adminFT, cid)
 }
 
 var errConnectionRefused = errors.New("connection refused")
 
-// refusedDialer is a TCP connect that is refused: nothing reaches the server.
 type refusedDialer struct{}
 
 func (refusedDialer) DialContext(context.Context, string, string) (net.Conn, error) {
 	return nil, errConnectionRefused
 }
 
-// stoppingDialer opens the real connection, and has the transfer stopped by its
-// own connection while the data is going, after the first chunks.
 type stoppingDialer struct {
 	stop func()
 }
@@ -181,7 +154,7 @@ type stoppingConn struct {
 
 func (c *stoppingConn) Write(p []byte) (int, error) {
 	c.writes++
-	if c.writes == 3 { // the key, then two chunks
+	if c.writes == 3 {
 		c.stop()
 		time.Sleep(300 * time.Millisecond)
 	}
@@ -189,68 +162,60 @@ func (c *stoppingConn) Write(p []byte) (int, error) {
 	return c.Conn.Write(p)
 }
 
-// assertTransfersThatDoNotComplete checks that a transfer whose dial is refused
-// is stopped on the server, and that an upload the server stopped fails
-// though its connection closed. Measured on TeamSpeak 3 3.13.8 and TeamSpeak 6
-// 6.0.0: left alone, a negotiated transfer nobody dialled is dropped after 10
-// s. Only the connection's own transfer is stopped: ftstop of anyone else's
-// crashes TeamSpeak 6.
 func assertTransfersThatDoNotComplete(
-	ctx context.Context, t *testing.T, actor fileClient, c *serverquery.Client, cid teamspeak.ChannelID,
+	ctx context.Context, t *testing.T, actor, adminFT *classic.Files, cid teamspeak.ChannelID,
 ) {
 	t.Helper()
 	data := make([]byte, 100_000)
 
-	err := actor.UploadFile(ctx, transferHost, cid, "/never.bin", data,
-		teamspeak.UploadFileOptions{Transfer: teamspeak.FileTransferOptions{Dialer: refusedDialer{}}})
-	if !errors.Is(err, teamspeak.ErrFileTransfer) {
-		t.Errorf("UploadFile to a refused port: %v, want ErrFileTransfer", err)
+	err := actor.Upload(ctx, cid, "/never.bin", data,
+		classic.UploadOptions{Transfer: classic.TransferOptions{Dialer: refusedDialer{}}})
+	if !errors.Is(err, classic.ErrTransfer) {
+		t.Errorf("Upload to a refused port: %v, want ErrTransfer", err)
 	}
-	// Seconds, not the 10 the server would take on its own.
-	waitNoTransfersWithin(ctx, t, c, cid, 4*time.Second)
-	_, err = actor.DownloadFile(ctx, transferHost, cid, "/whole.bin",
-		teamspeak.DownloadFileOptions{Transfer: teamspeak.FileTransferOptions{Dialer: refusedDialer{}}})
-	if !errors.Is(err, teamspeak.ErrFileTransfer) {
-		t.Errorf("DownloadFile from a refused port: %v, want ErrFileTransfer", err)
+	waitNoTransfersWithin(ctx, t, adminFT, cid, 4*time.Second)
+	_, err = actor.Download(ctx, cid, "/whole.bin",
+		classic.DownloadOptions{Transfer: classic.TransferOptions{Dialer: refusedDialer{}}})
+	if !errors.Is(err, classic.ErrTransfer) {
+		t.Errorf("Download from a refused port: %v, want ErrTransfer", err)
 	}
-	waitNoTransfersWithin(ctx, t, c, cid, 4*time.Second)
+	waitNoTransfersWithin(ctx, t, adminFT, cid, 4*time.Second)
 
 	stop := func() {
-		active, listErr := c.ListActiveTransfers(ctx)
+		active, listErr := adminFT.ListActive(ctx)
 		if listErr != nil {
-			t.Errorf("ListActiveTransfers: %v", listErr)
+			t.Errorf("ListActive: %v", listErr)
 
 			return
 		}
 		for _, a := range active {
 			if strings.HasSuffix(a.Path, "channel_"+strconv.FormatUint(uint64(cid), 10)) {
-				stopErr := actor.StopFileTransfer(ctx, a.ServerFileTransferID, teamspeak.FileTransferStopOptions{})
+				stopErr := actor.Stop(ctx, a.ServerFileTransferID, classic.StopOptions{})
 				if stopErr != nil {
-					t.Errorf("StopFileTransfer: %v", stopErr)
+					t.Errorf("Stop: %v", stopErr)
 				}
 			}
 		}
 	}
-	err = actor.UploadFile(ctx, transferHost, cid, "/stopped.bin", make([]byte, 200_000),
-		teamspeak.UploadFileOptions{Transfer: teamspeak.FileTransferOptions{Dialer: stoppingDialer{stop: stop}}})
-	if !errors.Is(err, teamspeak.ErrFileTransfer) {
-		t.Errorf("UploadFile the server stopped: %v, want ErrFileTransfer", err)
+	err = actor.Upload(ctx, cid, "/stopped.bin", make([]byte, 200_000),
+		classic.UploadOptions{Transfer: classic.TransferOptions{Dialer: stoppingDialer{stop: stop}}})
+	if !errors.Is(err, classic.ErrTransfer) {
+		t.Errorf("Upload the server stopped: %v, want ErrTransfer", err)
 	}
-	waitNoTransfers(ctx, t, c, cid)
+	waitNoTransfers(ctx, t, adminFT, cid)
 }
 
-// waitNoTransfersWithin is waitNoTransfers with a deadline of its own.
 func waitNoTransfersWithin(
-	ctx context.Context, t *testing.T, c *serverquery.Client, cid teamspeak.ChannelID, within time.Duration,
+	ctx context.Context, t *testing.T, adminFT *classic.Files, cid teamspeak.ChannelID, within time.Duration,
 ) {
 	t.Helper()
 	deadline := time.Now().Add(within)
 	for {
-		active, err := c.ListActiveTransfers(ctx)
+		active, err := adminFT.ListActive(ctx)
 		if err != nil && serverCode(err) != 5120 {
-			t.Fatalf("ListActiveTransfers: %v", err)
+			t.Fatalf("ListActive: %v", err)
 		}
-		mine := slices.DeleteFunc(slices.Clone(active), func(a teamspeak.ActiveTransfer) bool {
+		mine := slices.DeleteFunc(slices.Clone(active), func(a classic.ActiveTransfer) bool {
 			return !strings.HasSuffix(a.Path, "channel_"+strconv.FormatUint(uint64(cid), 10))
 		})
 		if len(mine) == 0 {
@@ -263,17 +228,15 @@ func waitNoTransfersWithin(
 	}
 }
 
-// assertRecursiveBounds checks MaxDepth and a listing that starts below the top.
-func assertRecursiveBounds(ctx context.Context, t *testing.T, actor fileClient, cid teamspeak.ChannelID) {
+func assertRecursiveBounds(ctx context.Context, t *testing.T, actor *classic.Files, cid teamspeak.ChannelID) {
 	t.Helper()
-	// One level is the top's own entries, two reach into docs.
 	for depth, wantPaths := range map[int][]string{
 		1: {"/docs", "/top.txt"},
 		2: {"/docs", "/docs/a.bin", "/docs/inner", "/top.txt"},
 	} {
-		got, listErr := actor.ListFilesRecursive(ctx, cid, "/", teamspeak.RecursiveFilesOptions{MaxDepth: depth})
+		got, listErr := actor.ListRecursive(ctx, cid, "/", classic.RecursiveOptions{MaxDepth: depth})
 		if listErr != nil {
-			t.Fatalf("ListFilesRecursive depth %d: %v", depth, listErr)
+			t.Fatalf("ListRecursive depth %d: %v", depth, listErr)
 		}
 		paths := make([]string, len(got))
 		for i, e := range got {
@@ -284,59 +247,53 @@ func assertRecursiveBounds(ctx context.Context, t *testing.T, actor fileClient, 
 			t.Errorf("depth %d: %v, want %v", depth, paths, wantPaths)
 		}
 	}
-	below, err := actor.ListFilesRecursive(ctx, cid, "/docs", teamspeak.RecursiveFilesOptions{})
+	below, err := actor.ListRecursive(ctx, cid, "/docs", classic.RecursiveOptions{})
 	if err != nil || len(below) != 3 || below[0].Path != "/docs/a.bin" && below[0].Path != "/docs/inner" {
 		t.Errorf("below /docs = %+v, %v, want its three entries with full paths", below, err)
 	}
 }
 
-// assertTransferRefusals checks what the calls do when the server or the limit says no.
 func assertTransferRefusals(
-	ctx context.Context, t *testing.T, actor fileClient, c *serverquery.Client, cid teamspeak.ChannelID,
+	ctx context.Context, t *testing.T, actor, adminFT *classic.Files, cid teamspeak.ChannelID,
 ) {
 	t.Helper()
-	// A file that is there is refused without Overwrite, as the server says.
-	err := actor.UploadFile(ctx, transferHost, cid, "/top.txt", []byte("again"), teamspeak.UploadFileOptions{})
+	err := actor.Upload(ctx, cid, "/top.txt", []byte("again"), classic.UploadOptions{})
 	if !errors.Is(err, errcode.FileAlreadyExists) || serverCode(err) != 2050 {
-		t.Errorf("UploadFile over an existing file without Overwrite: %v, want the server's 2050", err)
+		t.Errorf("Upload over an existing file without Overwrite: %v, want 2050", err)
 	}
-	// A file over the limit is refused before it is fetched.
-	_, err = actor.DownloadFile(ctx, transferHost, cid, "/docs/a.bin", teamspeak.DownloadFileOptions{MaxSize: 1000})
-	if !errors.Is(err, teamspeak.ErrFileTransfer) {
-		t.Errorf("DownloadFile over the limit: %v, want ErrFileTransfer", err)
+	_, err = actor.Download(ctx, cid, "/docs/a.bin", classic.DownloadOptions{MaxSize: 1000})
+	if !errors.Is(err, classic.ErrTransfer) {
+		t.Errorf("Download over the limit: %v, want ErrTransfer", err)
 	}
-	// The refused download left no transfer behind on the server.
-	active, err := c.ListActiveTransfers(ctx)
+	active, err := adminFT.ListActive(ctx)
 	if err != nil && !errors.Is(err, errcode.DatabaseEmptyResult) && serverCode(err) != 5120 {
-		t.Fatalf("ListActiveTransfers: %v", err)
+		t.Fatalf("ListActive: %v", err)
 	}
 	if len(active) != 0 {
 		t.Errorf("after the refusals the server lists active transfers %+v, want none", active)
 	}
-	_, err = actor.DownloadFile(ctx, transferHost, cid, "/nothing.txt", teamspeak.DownloadFileOptions{})
+	_, err = actor.Download(ctx, cid, "/nothing.txt", classic.DownloadOptions{})
 	if !errors.Is(err, errcode.FileNotFound) || serverCode(err) != 2051 {
-		t.Errorf("DownloadFile of a missing file: %v, want the server's 2051", err)
+		t.Errorf("Download of a missing file: %v, want 2051", err)
 	}
-	_, err = actor.ListFilesRecursive(ctx, cid, "/nothing", teamspeak.RecursiveFilesOptions{})
+	_, err = actor.ListRecursive(ctx, cid, "/nothing", classic.RecursiveOptions{})
 	if !errors.Is(err, errcode.FileNotFound) && !errors.Is(err, errcode.FileInvalidPath) && serverCode(err) != 2052 {
-		t.Errorf("ListFilesRecursive of a missing path: %v, want the server's refusal", err)
+		t.Errorf("ListRecursive of a missing path: %v, want the server's refusal", err)
 	}
 }
 
-// cutUpload starts an upload of data into path and breaks it off after 40000
-// bytes, then waits until the server shows the partial file.
 func cutUpload(
-	ctx context.Context, t *testing.T, actor fileClient, cid teamspeak.ChannelID, path string, data []byte,
+	ctx context.Context, t *testing.T, actor *classic.Files, host string,
+	cid teamspeak.ChannelID, path string, data []byte,
 ) {
 	t.Helper()
-	up, err := actor.InitFileUpload(ctx, cid, path, uint64(len(data)), teamspeak.FileUploadOptions{})
+	up, err := actor.InitUpload(ctx, cid, path, uint64(len(data)), classic.InitUploadOptions{})
 	if err != nil {
-		t.Fatalf("InitFileUpload: %v", err)
+		t.Fatalf("InitUpload: %v", err)
 	}
-	conn, err := teamspeak.DialFileTransfer(
-		ctx, transferHost, up.Port, up.FileTransferKey, teamspeak.FileTransferOptions{})
+	conn, err := classic.Dial(ctx, host, up.Port, up.FileTransferKey, classic.TransferOptions{})
 	if err != nil {
-		t.Fatalf("DialFileTransfer: %v", err)
+		t.Fatalf("Dial: %v", err)
 	}
 	_, err = conn.Write(data[:40_000])
 	_ = conn.Close()
@@ -345,7 +302,7 @@ func cutUpload(
 	}
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		info, infoErr := actor.GetFileInfo(ctx, cid, path, teamspeak.FileOptions{})
+		info, infoErr := actor.GetInfo(ctx, cid, path, classic.FileOptions{})
 		if infoErr == nil && info.Size == 40_000 {
 			return
 		}
@@ -356,18 +313,15 @@ func cutUpload(
 	}
 }
 
-// waitNoTransfers waits until none of the channel's transfers is running.
-// Closing the connection ends a transfer on the server. Other suites may
-// transfer too, so only this channel's files count.
-func waitNoTransfers(ctx context.Context, t *testing.T, c *serverquery.Client, cid teamspeak.ChannelID) {
+func waitNoTransfers(ctx context.Context, t *testing.T, adminFT *classic.Files, cid teamspeak.ChannelID) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		active, err := c.ListActiveTransfers(ctx)
+		active, err := adminFT.ListActive(ctx)
 		if err != nil && serverCode(err) != 5120 {
-			t.Fatalf("ListActiveTransfers: %v", err)
+			t.Fatalf("ListActive: %v", err)
 		}
-		mine := slices.DeleteFunc(slices.Clone(active), func(a teamspeak.ActiveTransfer) bool {
+		mine := slices.DeleteFunc(slices.Clone(active), func(a classic.ActiveTransfer) bool {
 			return !strings.HasSuffix(a.Path, "channel_"+strconv.FormatUint(uint64(cid), 10))
 		})
 		if len(mine) == 0 {
@@ -380,12 +334,8 @@ func waitNoTransfers(ctx context.Context, t *testing.T, c *serverquery.Client, c
 	}
 }
 
-// assertResumeAndSizes checks what the upload and download calls promise about
-// the server's state: the file is there when the upload returns, a cut-off
-// upload resumes and a download starts from an offset, and a reader of the
-// wrong length fails.
 func assertResumeAndSizes(
-	ctx context.Context, t *testing.T, actor fileClient, c *serverquery.Client, cid teamspeak.ChannelID,
+	ctx context.Context, t *testing.T, actor *classic.Files, host string, adminFT *classic.Files, cid teamspeak.ChannelID,
 ) {
 	t.Helper()
 	data := make([]byte, 100_000)
@@ -393,53 +343,46 @@ func assertResumeAndSizes(
 		data[i] = byte(i * 7)
 	}
 
-	// The upload returns when the server has the file: the size is there at
-	// once, with no waiting.
-	err := actor.UploadFile(ctx, transferHost, cid, "/whole.bin", data, teamspeak.UploadFileOptions{})
+	err := actor.Upload(ctx, cid, "/whole.bin", data, classic.UploadOptions{})
 	if err != nil {
-		t.Fatalf("UploadFile: %v", err)
+		t.Fatalf("Upload: %v", err)
 	}
-	info, err := actor.GetFileInfo(ctx, cid, "/whole.bin", teamspeak.FileOptions{})
+	info, err := actor.GetInfo(ctx, cid, "/whole.bin", classic.FileOptions{})
 	if err != nil || info.Size != uint64(len(data)) {
-		t.Errorf("right after UploadFile the file is %+v, %v, want %d bytes", info, err, len(data))
+		t.Errorf("right after Upload the file is %+v, %v, want %d bytes", info, err, len(data))
 	}
 
-	// An upload cut off leaves a partial file, and resuming sends the rest.
-	cutUpload(ctx, t, actor, cid, "/part.bin", data)
-	err = actor.UploadFile(ctx, transferHost, cid, "/part.bin", data, teamspeak.UploadFileOptions{Resume: true})
+	cutUpload(ctx, t, actor, host, cid, "/part.bin", data)
+	err = actor.Upload(ctx, cid, "/part.bin", data, classic.UploadOptions{Resume: true})
 	if err != nil {
-		t.Fatalf("UploadFile with Resume: %v", err)
+		t.Fatalf("Upload with Resume: %v", err)
 	}
-	got, err := actor.DownloadFile(ctx, transferHost, cid, "/part.bin", teamspeak.DownloadFileOptions{})
+	got, err := actor.Download(ctx, cid, "/part.bin", classic.DownloadOptions{})
 	if err != nil || !bytes.Equal(got, data) {
 		t.Errorf("the resumed file is %d bytes, %v, want the %d uploaded", len(got), err, len(data))
 	}
 
-	// A download from an offset brings the rest of the file.
-	tail, err := actor.DownloadFile(ctx, transferHost, cid, "/whole.bin",
-		teamspeak.DownloadFileOptions{SeekPosition: 40_000})
+	tail, err := actor.Download(ctx, cid, "/whole.bin", classic.DownloadOptions{SeekPosition: 40_000})
 	if err != nil || !bytes.Equal(tail, data[40_000:]) {
-		t.Errorf("DownloadFile from 40000 = %d bytes, %v, want the last %d", len(tail), err, len(data)-40_000)
+		t.Errorf("Download from 40000 = %d bytes, %v, want the last %d", len(tail), err, len(data)-40_000)
 	}
 
-	// A reader of the wrong length fails, whichever way it is wrong.
 	for name, size := range map[string]int{"/short.bin": 1000, "/long.bin": 100} {
-		up, initErr := actor.InitFileUpload(ctx, cid, name, uint64(size), teamspeak.FileUploadOptions{})
+		up, initErr := actor.InitUpload(ctx, cid, name, uint64(size), classic.InitUploadOptions{})
 		if initErr != nil {
-			t.Fatalf("InitFileUpload %s: %v", name, initErr)
+			t.Fatalf("InitUpload %s: %v", name, initErr)
 		}
-		err = teamspeak.UploadFileData(ctx, transferHost, up, bytes.NewReader(data[:500]),
-			teamspeak.FileTransferOptions{})
-		if !errors.Is(err, teamspeak.ErrFileTransfer) {
-			t.Errorf("UploadFileData of 500 bytes declared as %d: %v, want ErrFileTransfer", size, err)
+		err = classic.UploadData(ctx, host, up, bytes.NewReader(data[:500]), classic.TransferOptions{})
+		if !errors.Is(err, classic.ErrTransfer) {
+			t.Errorf("UploadData of 500 bytes declared as %d: %v, want ErrTransfer", size, err)
 		}
 	}
-	waitNoTransfers(ctx, t, c, cid)
+	waitNoTransfers(ctx, t, adminFT, cid)
 }
 
 func TestQueryFiles_OneCallTransfers(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, _ string) {
-		runFileTransfers(t, c, c)
+		runFileTransfers(t, classic.New(c, classic.Options{}), c.RemoteHost(), c)
 	})
 }
 
@@ -459,7 +402,6 @@ func TestVoiceFiles_OneCallTransfers(t *testing.T) {
 		if i < 0 {
 			t.Skip("no regular Server Admin group for a voice client to manage files with")
 		}
-		// Voice connects are kept to one a second, as the servers limit them.
 		time.Sleep(1100 * time.Millisecond)
 		voice := voiceClient(t, "ts-go-ft-"+strconv.FormatInt(time.Now().UnixNano()%1e6, 36))
 		dbid := databaseIDOf(ctx, t, c, voice)
@@ -475,6 +417,6 @@ func TestVoiceFiles_OneCallTransfers(t *testing.T) {
 
 			return delErr
 		})
-		runFileTransfers(t, voice, c)
+		runFileTransfers(t, classic.New(voice, classic.Options{}), voice.RemoteHost(), c)
 	})
 }
