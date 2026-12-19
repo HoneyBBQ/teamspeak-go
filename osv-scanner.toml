@@ -1,4 +1,0 @@
-[[IgnoredVulns]]
-id = "GO-2026-5932"
-ignoreUntil = 2027-04-15
-reason = "golang.org/x/crypto is used only for golang.org/x/crypto/ssh; the unmaintained golang.org/x/crypto/openpgp packages are never imported by this module (confirmed with govulncheck). No fixed version exists upstream."
