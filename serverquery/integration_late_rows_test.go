@@ -10,6 +10,7 @@ import (
 	"time"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -24,7 +25,8 @@ import (
 func TestQueryLateRows_CreateKeepsItsRowAndTheNextCommandNeverGetsIt(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport == "web" {
-			t.Skip("WebQuery answers each command whole, so there is no ordering to test")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"WebQuery answers each command whole, so there is no ordering to test")
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 		defer cancel()

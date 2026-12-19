@@ -16,6 +16,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 )
 
 func TestIntegration_ListChannelsExposesOrder(t *testing.T) {
@@ -118,7 +119,7 @@ func TestIntegration_ClientMoveIntoPasswordProtectedChannel(t *testing.T) {
 	channel := os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL")
 	password := os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD")
 	if channel == "" || password == "" {
-		t.Skip("TEAMSPEAK_PASSWORD_CHANNEL/_PASSWORD not set")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_PASSWORD_CHANNEL/_PASSWORD not set")
 	}
 
 	c := requireSharedClient(t)
@@ -208,7 +209,7 @@ func TestIntegration_SendWhisperReachesAnotherChannel(t *testing.T) {
 func TestIntegration_ReportsHandshakeFailureAndDisconnects(t *testing.T) {
 	// Opt-in: needs a server that actually has a password set.
 	if os.Getenv("TEAMSPEAK_SERVER_HAS_PASSWORD") != "1" {
-		t.Skip("TEAMSPEAK_SERVER_HAS_PASSWORD not set")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_SERVER_HAS_PASSWORD not set")
 	}
 	addr := requireTeamSpeakAddr(t)
 

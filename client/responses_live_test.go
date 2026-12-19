@@ -7,13 +7,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"testing"
 	"time"
 
+	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/file/classic"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/perm"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
@@ -231,12 +234,40 @@ func TestIntegration_DeleteFileRemovesEveryPath(t *testing.T) {
 
 // skipIfDenied skips a test when the server refused the command for the
 // connection's rights, saying which, so a run against a server the fixture has
-// not granted them to shows the gap instead of passing over it.
+// not granted them to shows the gap instead of passing over it. Under strict CI
+// (TEAMSPEAK_CI_STRICT=1) a missing permission fails loudly.
 func skipIfDenied(t *testing.T, err error, what string) {
 	t.Helper()
 	if errors.Is(err, errcode.PermissionsClientInsufficient) {
-		t.Skipf("%s: %v — the default group lacks the right this needs, so the command cannot be run here", what, err)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing,
+			"%s: %v — the client lacks the right this needs, so the command cannot be run here", what, err)
 	}
+}
+
+// serverAdminClient connects a dedicated voice client holding the regular
+// Server Admin group via a one-time privilege key minted by the fixture admin.
+func serverAdminClient(t *testing.T, prefix string) *client.Client {
+	t.Helper()
+	admin := requireAdmin(t)
+	groups, err := admin.ListServerGroups(t.Context(), teamspeak.ServerGroupListOptions{})
+	requireNoErr(t, err)
+	re := regexp.MustCompile(`(?i)^server admin$`)
+	var group teamspeak.ServerGroupID
+	for _, g := range groups {
+		if g.Type == teamspeak.GroupRegular && re.MatchString(g.Name) {
+			group = g.ID
+		}
+	}
+	if group == 0 {
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "the server has no regular Server Admin group")
+	}
+	nick := fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()%1e6)
+	token, err := admin.AddPrivilegeKey(t.Context(), teamspeak.PrivilegeKeyOptions{
+		ServerGroupID: group, Description: nick,
+	})
+	requireNoErr(t, err)
+
+	return liveClient(t, nick, client.WithPrivilegeKey(token))
 }
 
 // The voice protocol answers these with notifications the response table pairs
@@ -341,7 +372,7 @@ func TestLive_GetOwnPermissions(t *testing.T) {
 // An API key made over the voice protocol comes back from a notification, and
 // lists and deletes like one made over ServerQuery.
 func TestLive_APIKeys(t *testing.T) {
-	c := requireSharedClient(t)
+	c := serverAdminClient(t, "live-apikey")
 	day := 24 * time.Hour
 
 	key, err := c.AddAPIKey(t.Context(), teamspeak.APIKeyOptions{Scope: teamspeak.APIKeyScopeRead, Lifetime: &day})
@@ -362,7 +393,7 @@ func TestLive_APIKeys(t *testing.T) {
 
 // Custom properties are set on the client's own record and read back.
 func TestLive_CustomProperties(t *testing.T) {
-	c := requireSharedClient(t)
+	c := serverAdminClient(t, "live-custom")
 	me, err := c.GetClientProperties(t.Context(), c.ClientID())
 	requireNoErr(t, err)
 	rawDBID, err := strconv.ParseUint(me["client_database_id"], 10, 64)
@@ -375,7 +406,6 @@ func TestLive_CustomProperties(t *testing.T) {
 	requireNoErr(t, err)
 	t.Cleanup(func() { _ = c.DeleteCustomProperty(context.WithoutCancel(t.Context()), dbid, ident) })
 
-	// A guest voice client is refused reading them on both servers.
 	props, err := c.ListCustomProperties(t.Context(), dbid)
 	skipIfDenied(t, err, "custominfo")
 	requireNoErr(t, err)
@@ -400,32 +430,36 @@ func TestLive_CustomProperties(t *testing.T) {
 func TestLive_FindBans(t *testing.T) {
 	c := requireSharedClient(t)
 	if family := c.ServerCapabilities().Family; family != teamspeak.ServerFamilyTS6 {
-		t.Skipf("banfind is TeamSpeak 6 only, and %v never answers it over the voice protocol", family)
+		teststrict.Skipf(t, teststrict.CategoryTS6Only,
+			"banfind is TeamSpeak 6 only, and %v never answers it over the voice protocol", family)
 	}
+	adminVoice := serverAdminClient(t, "live-banfind")
 	ip := "203.0.113." + strconv.Itoa(int(time.Now().UnixNano()%200)+1)
 
-	_, _, err := c.AddBan(t.Context(), teamspeak.BanOptions{IP: ip, Reason: "ts-go live test", LastNickname: "Mallory"})
+	_, _, err := adminVoice.AddBan(t.Context(), teamspeak.BanOptions{
+		IP: ip, Reason: "ts-go live test", LastNickname: "Mallory",
+	})
 	skipIfDenied(t, err, "banadd")
 	requireNoErr(t, err)
 	t.Cleanup(func() {
 		ctx := context.WithoutCancel(t.Context())
-		bans, listErr := c.ListBans(ctx, teamspeak.BanListOptions{})
+		bans, listErr := adminVoice.ListBans(ctx, teamspeak.BanListOptions{})
 		if listErr != nil {
 			return
 		}
 		for _, b := range bans {
 			if b.IP == ip {
-				_ = c.DeleteBan(ctx, b.ID)
+				_ = adminVoice.DeleteBan(ctx, b.ID)
 			}
 		}
 	})
 
-	bans, err := c.FindBans(t.Context(), teamspeak.BanCriteria{IP: ip})
+	bans, err := adminVoice.FindBans(t.Context(), teamspeak.BanCriteria{IP: ip})
 	requireNoErr(t, err)
 	if len(bans) != 1 || bans[0].IP != ip || bans[0].LastNickname != "Mallory" {
 		t.Errorf("FindBans(%s) = %+v, want the ban just made", ip, bans)
 	}
-	none, err := c.FindBans(t.Context(), teamspeak.BanCriteria{IP: "198.51.100.1"})
+	none, err := adminVoice.FindBans(t.Context(), teamspeak.BanCriteria{IP: "198.51.100.1"})
 	requireNoErr(t, err)
 	if len(none) != 0 {
 		t.Errorf("FindBans for an address nobody banned = %+v", none)

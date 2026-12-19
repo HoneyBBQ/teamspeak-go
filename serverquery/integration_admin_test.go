@@ -22,6 +22,7 @@ import (
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/identity"
 	"github.com/honeybbq/teamspeak-go/internal/livetest"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/perm"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 	"github.com/honeybbq/teamspeak-go/versions"
@@ -130,7 +131,7 @@ func skipUnlessAllowed(t *testing.T, err error, what string) {
 	t.Helper()
 	if errors.Is(err, errcode.PermissionsClientInsufficient) || errors.Is(err, errcode.CommandNotFound) ||
 		errors.Is(err, errcode.NotImplemented) {
-		t.Skipf("%s: %v", what, err)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing, "%s: %v", what, err)
 	}
 }
 
@@ -140,7 +141,7 @@ func voiceClient(t *testing.T, nickname string) *client.Client {
 	t.Helper()
 	addr := os.Getenv("TEAMSPEAK_ADDR")
 	if addr == "" {
-		t.Skip("TEAMSPEAK_ADDR not set, so no voice client can connect")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_ADDR not set, so no voice client can connect")
 	}
 	id, err := identity.Generate(t.Context(), 8)
 	if err != nil {
@@ -272,7 +273,8 @@ func TestQueryAdmin_CustomProperties(t *testing.T) {
 		ctx := adminCtx(t)
 		me, err := c.WhoAmI(ctx)
 		if err != nil || me.DatabaseID == 0 {
-			t.Skipf("no database id to hang a property on: %+v, %v", me, err)
+			teststrict.Skipf(t, teststrict.CategoryFixtureMissing,
+				"no database id to hang a property on: %+v, %v", me, err)
 		}
 		ident := "ts_go_it_" + strconv.FormatInt(time.Now().UnixNano(), 36)
 		cleanup(t, "the property", func(ctx context.Context) error {
@@ -467,7 +469,7 @@ func assertBanPaging(ctx context.Context, t *testing.T, c *serverquery.Client, a
 func TestQueryAdmin_FindBansRefusedWhereItDoesNotExist(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, family teamspeak.ServerFamily, transport string) {
 		if family != teamspeak.ServerFamilyTS3 {
-			t.Skip("TeamSpeak 3 is the server without banfind")
+			teststrict.Skip(t, teststrict.CategoryTS3Only, "TeamSpeak 3 is the server without banfind")
 		}
 		_, err := c.FindBans(adminCtx(t), teamspeak.BanCriteria{IP: "1.2.3.4"})
 		want, wantName := errcode.CommandNotFound, "256, command not found"
@@ -488,7 +490,8 @@ func TestQueryAdmin_QueryLogins(t *testing.T) {
 			// TS3's WebQuery runs every command on a virtual server, even with
 			// none in the path, and there queryloginadd wants a client's
 			// database id: 1539, parameter not found, for a global login.
-			t.Skip("TeamSpeak 3's WebQuery has no instance level to make a global query login on")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"TeamSpeak 3's WebQuery has no instance level to make a global query login on")
 		}
 		ctx := adminCtx(t)
 		name := "tsgoit" + strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -618,7 +621,7 @@ func assertRedeemedSet(t *testing.T, c *serverquery.Client, token string, set []
 	voice := voiceClient(t, "query-itest-redeem")
 	err := voice.UsePrivilegeKey(ctx, token)
 	if err != nil {
-		t.Skipf("the voice client could not redeem the key: %v", err)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing, "the voice client could not redeem the key: %v", err)
 	}
 	info, err := voice.GetClientProperties(ctx, voice.ClientID())
 	if err != nil {
@@ -664,7 +667,7 @@ func groupToRedeem(ctx context.Context, t *testing.T, c *serverquery.Client) tea
 	}
 	id, err := strconv.ParseUint(info["virtualserver_default_server_group"], 10, 64)
 	if err != nil {
-		t.Skipf("the server reported no default server group: %v", err)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing, "the server reported no default server group: %v", err)
 	}
 
 	return teamspeak.ServerGroupID(id)
@@ -770,7 +773,7 @@ func TestQueryAdmin_ServerGroupPermissionByType(t *testing.T) {
 			return g.Type == teamspeak.GroupRegular && g.Name == "Server Admin"
 		})
 		if i < 0 {
-			t.Skip("no regular Server Admin group to look at")
+			teststrict.Skip(t, teststrict.CategoryFixtureMissing, "no regular Server Admin group to look at")
 		}
 		group := groups[i]
 		target := teamspeak.PermissionByName(perm.ClientPokePower)

@@ -16,6 +16,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/perm"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
@@ -163,7 +164,9 @@ func relayPair(t *testing.T, name string) (*x5Peer, *x5Peer) {
 func relayWaitKnown(t *testing.T, s, l *x5Peer) {
 	t.Helper()
 	if s.c.ChannelID() != l.c.ChannelID() {
-		t.Skipf("the speaker is in channel %d and the listener in %d: they need the same channel", s.c.ChannelID(), l.c.ChannelID())
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing,
+			"the speaker is in channel %d and the listener in %d: they need the same channel",
+			s.c.ChannelID(), l.c.ChannelID())
 	}
 	// The listener must know the speaker, or nothing it hears can be told from it.
 	known := false

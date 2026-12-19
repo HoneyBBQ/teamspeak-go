@@ -16,6 +16,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/file/classic"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 )
 
 // requireServerAdmin puts the shared client in the Server Admin group for the
@@ -38,7 +39,7 @@ func requireServerAdmin(t *testing.T, p livePair) {
 			return
 		}
 	}
-	t.Skip("the server has no regular Server Admin group")
+	teststrict.Skip(t, teststrict.CategoryFixtureMissing, "the server has no regular Server Admin group")
 }
 
 func TestLive_AvatarUploadSeenAndDownloadedByABystander(t *testing.T) {

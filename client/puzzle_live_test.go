@@ -11,6 +11,7 @@ import (
 
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 )
 
 // A live connect while the server asks for a high puzzle level.
@@ -28,7 +29,7 @@ func TestIntegration_ConnectsAtTheExpectedPuzzleLevel(t *testing.T) {
 	raw := os.Getenv("TEAMSPEAK_EXPECT_PUZZLE_LEVEL")
 	want, err := strconv.Atoi(raw)
 	if err != nil || want <= 0 {
-		t.Skip("TEAMSPEAK_EXPECT_PUZZLE_LEVEL not set")
+		teststrict.Skip(t, teststrict.CategoryPuzzleOptIn, "TEAMSPEAK_EXPECT_PUZZLE_LEVEL not set")
 	}
 	id, err := identity.Generate(context.Background(), 8)
 	requireNoErr(t, err)

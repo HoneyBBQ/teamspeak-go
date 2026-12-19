@@ -15,6 +15,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -452,7 +453,8 @@ func TestIntegration_VoiceOnlyNotificationsDoNotReachARawQueryClient(t *testing.
 	p := requireLivePair(t)
 	admin := requireAdmin(t)
 	if kind := os.Getenv("TEAMSPEAK_QUERY_KIND"); kind != "tcp" && kind != "ssh" {
-		t.Skipf("TEAMSPEAK_QUERY_KIND=%q: only a raw TCP or SSH query connection receives notifications on this fixture",
+		teststrict.Skipf(t, teststrict.CategoryTCPQueryOnly,
+			"TEAMSPEAK_QUERY_KIND=%q: only a raw TCP or SSH query connection receives notifications on this fixture",
 			os.Getenv("TEAMSPEAK_QUERY_KIND"))
 	}
 	notes := listen(t, admin.OnNotification)

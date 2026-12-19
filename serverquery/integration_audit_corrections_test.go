@@ -12,6 +12,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 	"github.com/honeybbq/teamspeak-go/versions"
 )
@@ -165,7 +166,7 @@ func voiceAddr(t *testing.T) string {
 	t.Helper()
 	addr := os.Getenv("TEAMSPEAK_ADDR")
 	if addr == "" {
-		t.Skip("TEAMSPEAK_ADDR not set, so no voice client can connect")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_ADDR not set, so no voice client can connect")
 	}
 
 	return addr

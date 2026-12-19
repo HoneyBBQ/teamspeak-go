@@ -35,6 +35,7 @@ import (
 	"github.com/honeybbq/teamspeak-go/file/classic"
 	"github.com/honeybbq/teamspeak-go/file/s3"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -166,7 +167,8 @@ func requireS3Lab(t *testing.T) *s3Lab {
 	t.Helper()
 	addr := os.Getenv("TEAMSPEAK_S3_ADDR")
 	if addr == "" {
-		t.Skip("TEAMSPEAK_S3_ADDR not set — skip S3 file transfer test (scripts/s3-lab.sh starts a server)")
+		teststrict.Skip(t, teststrict.CategoryS3,
+			"TEAMSPEAK_S3_ADDR not set — skip S3 file transfer test (scripts/s3-lab.sh starts a server)")
 	}
 	s3LabOnce.Do(func() {
 		s3LabC = dialVoice(t, addr, os.Getenv("TEAMSPEAK_S3_SERVER_PASSWORD"), "ts-go-s3")
@@ -462,7 +464,8 @@ func s3Admin(t *testing.T) *serverquery.Client {
 func TestLive_S3Permissions(t *testing.T) {
 	l := requireS3Lab(t)
 	if os.Getenv("TEAMSPEAK_S3_QUERY_URL") == "" {
-		t.Skip("TEAMSPEAK_S3_QUERY_URL not set — an administrator is needed to set permissions")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing,
+			"TEAMSPEAK_S3_QUERY_URL not set — an administrator is needed to set permissions")
 	}
 	admin := s3Admin(t)
 	create := func(name string, perms ...string) teamspeak.ChannelID {
@@ -677,7 +680,8 @@ func requireS3Avatars(t *testing.T) *s3Avatars {
 	t.Helper()
 	l := requireS3Lab(t)
 	if os.Getenv("TEAMSPEAK_S3_QUERY_URL") == "" {
-		t.Skip("TEAMSPEAK_S3_QUERY_URL not set — an administrator is needed for a Server Admin key")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing,
+			"TEAMSPEAK_S3_QUERY_URL not set — an administrator is needed for a Server Admin key")
 	}
 	admin := s3Admin(t)
 	groups, err := admin.ListServerGroups(t.Context(), teamspeak.ServerGroupListOptions{})
@@ -690,7 +694,7 @@ func requireS3Avatars(t *testing.T) *s3Avatars {
 		}
 	}
 	if group == 0 {
-		t.Skip("the server has no regular Server Admin group")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "the server has no regular Server Admin group")
 	}
 	token, err := admin.AddPrivilegeKey(t.Context(), teamspeak.PrivilegeKeyOptions{
 		ServerGroupID: group, Description: "s3-" + s3Run(),
@@ -866,12 +870,13 @@ func TestLive_S3IconsAreRefusedWithoutBIconManage(t *testing.T) {
 func TestLive_S3AServerWithoutItIsRefusedBeforeAnythingIsSent(t *testing.T) {
 	addr := os.Getenv("TEAMSPEAK_ADDR")
 	if addr == "" {
-		t.Skip("TEAMSPEAK_ADDR not set")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_ADDR not set")
 	}
 	c := connectVoice(t, addr, os.Getenv("TEAMSPEAK_SERVER_PASSWORD"), "ts-go-nos3-"+s3Run())
 	caps := c.ServerCapabilities()
 	if caps.HasExtension(teamspeak.ServerExtensionS3) {
-		t.Skip("TEAMSPEAK_ADDR is a server with S3 file transfer")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing,
+			"TEAMSPEAK_ADDR is a server with S3 file transfer")
 	}
 	f := s3.New(c, s3.Options{})
 	_, err := f.List(t.Context(), c.ChannelID(), s3.FileOptions{})

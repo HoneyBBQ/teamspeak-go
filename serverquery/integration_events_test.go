@@ -17,6 +17,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/prop"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
@@ -60,7 +61,8 @@ func eventTransports(t *testing.T, body adminBody) {
 	t.Helper()
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, family teamspeak.ServerFamily, transport string) {
 		if transport == "web" {
-			t.Skip("WebQuery has no session, so it delivers no events")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"WebQuery has no session, so it delivers no events")
 		}
 		body(t, c, family, transport)
 	})

@@ -17,6 +17,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/internal/livetest"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -29,7 +30,8 @@ const codeOutOfScope = uint32(errcode.APIKeyOutOfScope)
 func guestEnabled(t *testing.T) {
 	t.Helper()
 	if os.Getenv(envGuest) != "1" {
-		t.Skipf("%s is not 1 - skipping the guest ServerQuery test (TeamSpeak 6 beta13+ only)", envGuest)
+		teststrict.Skipf(t, teststrict.CategoryTS6Only,
+			"%s is not 1 - skipping the guest ServerQuery test (TeamSpeak 6 beta13+ only)", envGuest)
 	}
 }
 
@@ -143,7 +145,8 @@ func TestQueryGuest_WrongAPIKeyIsNotAGuest(t *testing.T) {
 func noGuestAccess(t *testing.T) {
 	t.Helper()
 	if os.Getenv(envGuest) == "1" {
-		t.Skipf("%s is 1 - the server has guest access, so there is no refusal to test", envGuest)
+		teststrict.Skipf(t, teststrict.CategoryTS3Only,
+			"%s is 1 - the server has guest access, so there is no refusal to test", envGuest)
 	}
 }
 

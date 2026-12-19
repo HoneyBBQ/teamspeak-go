@@ -27,6 +27,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -35,7 +36,9 @@ import (
 func allowDestructive(t *testing.T, name string) {
 	t.Helper()
 	if os.Getenv(name) != "1" {
-		t.Skipf("%s is not 1: this test stops or deletes virtual servers, so it runs against a throwaway server only", name)
+		teststrict.Skipf(t, teststrict.CategoryDestructiveOptIn,
+			"%s is not 1: this test stops or deletes virtual servers, so it runs against a throwaway server only",
+			name)
 	}
 }
 
@@ -63,7 +66,8 @@ func TestInstanceLifecycle_SecondServer(t *testing.T) {
 			// Measured on 3.13.8: StopServer of server 1 is answered with
 			// success, the server stays "online virtual", and stopping it again
 			// is answered with success too.
-			t.Skip("TeamSpeak 3's WebQuery does not stop a virtual server")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"TeamSpeak 3's WebQuery does not stop a virtual server")
 		}
 		ctx := adminCtx(t)
 		servers, err := c.ListServers(ctx, teamspeak.ServerListOptions{Short: true})

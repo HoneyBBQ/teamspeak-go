@@ -15,6 +15,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/perm"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
@@ -32,7 +33,8 @@ func TestInstanceResetPermissions(t *testing.T) {
 	allowDestructive(t, "TEAMSPEAK_QUERY_DESTRUCTIVE")
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport == "web" || resetDone {
-			t.Skip("one session transport is enough: the permissions are gone after the first run")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"one session transport is enough: the permissions are gone after the first run")
 		}
 		resetDone = true
 		ctx := adminCtx(t)

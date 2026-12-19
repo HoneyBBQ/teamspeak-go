@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -48,7 +49,8 @@ func httpsVars(t *testing.T) (string, []byte, string) {
 		apiKey = os.Getenv(envAPIKey)
 	}
 	if base == "" || caFile == "" || apiKey == "" {
-		t.Skipf("%s, %s and %s not set — skipping the WebQuery HTTPS test", envHTTPSURL, envHTTPSCA, envHTTPSAPIKey)
+		teststrict.Skipf(t, teststrict.CategoryEnvMissing,
+			"%s, %s and %s not set — skipping the WebQuery HTTPS test", envHTTPSURL, envHTTPSCA, envHTTPSAPIKey)
 	}
 	pem, err := os.ReadFile(caFile) //nolint:gosec // the path is the test environment's own
 	if err != nil {
