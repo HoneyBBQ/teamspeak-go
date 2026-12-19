@@ -3,6 +3,25 @@
 All notable changes to this module. It follows [Semantic Versioning](https://semver.org);
 from v1.0.0 on, a breaking change needs a new major version and import path.
 
+## v1.0.0-beta.29 (2026-12-19)
+
+### Changed
+
+- Updated `golang.org/x/crypto` to `v0.62.0`, `golang.org/x/sys` to `v0.51.0`,
+  and `stream/e2e` dependencies (`github.com/pion/webrtc/v4` to `v4.2.30` and
+  `golang.org/x/net` to `v0.65.0`, resolving `GO-2026-7051` and `GO-2026-7052`).
+- Updated `file/s3` documentation and live integration contract for TeamSpeak 6
+  `6.0.0-beta15` (signed `CopyObject` renames succeeding on RustFS, delete power
+  required when replacing an existing file on upload or rename, browse power and
+  missing-channel refusals returning `2568`, and disallowed path characters or
+  self-renames returning `2054`).
+
+### Fixed
+
+- Fixed an ephemeral port-reuse flake in `internal/discovery` tests and memoized
+  live SSH host-key probes in `internal/livetest` to eliminate transient
+  TeamSpeak 3 SSH handshake EOFs during test runs.
+
 ## v1.0.0-beta.28 (2026-12-08)
 
 ### Added
