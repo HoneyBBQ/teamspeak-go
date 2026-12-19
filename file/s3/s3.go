@@ -442,6 +442,15 @@ func buildRequest(
 // channel's S3 file area. Pass the result to [Files.UploadData] or [UploadData]
 // and then to [Files.CompleteUpload]; [Files.Upload] does all three.
 //
+// An upload replaces a file already at path. A client without upload power is
+// refused with *teamspeak.ServerError 2049 (errcode.FileInvalidPermissions);
+// from TeamSpeak 6 6.0.0-beta15 on, replacing an existing file also requires
+// delete power (i_ft_file_delete_power, refused with 2049 without it).
+// Uploading into a directory the channel's file list does not have yet also
+// needs directory create power (2049 without it; an empty area takes any path).
+// Server-disallowed path characters (from 6.0.0-beta15 on, `?`, `*`, `:`, `\`,
+// `<`, `>`, `"` and `|`) are refused with 2054 (errcode.FileInvalidPath).
+//
 // Experimental: TeamSpeak does not document S3 file transfer; this may change in a minor release.
 func (f *Files) InitUpload(
 	ctx context.Context, channelID teamspeak.ChannelID, path string, size uint64, opts FileOptions,
@@ -508,7 +517,10 @@ func (f *Files) CompleteUpload(ctx context.Context, info *UploadInfo, opts Compl
 }
 
 // List returns every file in a channel's S3 file area, in storage order, as
-// last read by the server.
+// last read by the server. From TeamSpeak 6 6.0.0-beta15 on, listing checks
+// browse power (i_ft_file_browse_power) and refuses a missing channel with
+// *teamspeak.ServerError 2568 (errcode.PermissionsClientInsufficient); earlier
+// betas returned an empty list.
 //
 // Experimental: TeamSpeak does not document S3 file transfer; this may change in a minor release.
 func (f *Files) List(ctx context.Context, channelID teamspeak.ChannelID, opts FileOptions) ([]Entry, error) {
@@ -555,6 +567,10 @@ func (f *Files) DeleteFiles(
 	if len(keys) == 0 {
 		return nil
 	}
+	// The single command deletes the file of its first row and passes over any
+	// further row; the batch keeps the first row for the channel and password and
+	// puts each file on its own following row, which works on both 6.0.0-beta15+
+	// and earlier betas (where row 0 was skipped).
 	var req teamspeak.Request
 	if len(keys) == 1 {
 		req = buildRequest(CommandDeleteFile, specDelete, channelID, opts.Password,
@@ -586,7 +602,24 @@ func (f *Files) DeleteFiles(
 	return nil
 }
 
-// Rename renames or moves one file within a channel's S3 file area.
+// Rename renames or moves one file within a channel's S3 file area by copying
+// it in storage and deleting the old one. A file already at newPath is
+// replaced; there is no move to another channel.
+//
+// A client without rename power is refused with *teamspeak.ServerError 2568
+// (errcode.PermissionsClientInsufficient); from TeamSpeak 6 6.0.0-beta15 on,
+// replacing an existing file at newPath also requires delete power (2568
+// without it), and renaming a path onto itself or using server-disallowed path
+// characters (`?`, `*`, `:`, `\`, `<`, `>`, `"`, `|`) is refused with 2054
+// (errcode.FileInvalidPath). Returns *TransferError when the server reports
+// that it did not rename the file (for example, when oldPath does not exist or
+// the storage refused the server's copy).
+//
+// TeamSpeak 6 6.0.0-beta15 signs the server's CopyObject request properly, so
+// renames succeed on signature-verifying storages such as RustFS. Earlier betas
+// (6.0.0-beta13.1 and 6.0.0-beta14) left x-amz-copy-source unsigned, causing
+// signature-checking storages to refuse the copy and leave the file where it
+// was.
 //
 // Experimental: TeamSpeak does not document S3 file transfer; this may change in a minor release.
 func (f *Files) Rename(
@@ -618,7 +651,8 @@ func (f *Files) Rename(
 
 // RenameFiles renames several files within a channel's S3 file area in one
 // command; an empty slice sends nothing. The server reports only whether the
-// last rename in the batch succeeded.
+// last rename in the batch succeeded. See [Files.Rename] for permission, path,
+// and CopyObject signing behavior.
 //
 // Experimental: TeamSpeak does not document S3 file transfer; this may change in a minor release.
 func (f *Files) RenameFiles(
@@ -681,6 +715,11 @@ func (f *Files) DownloadData(
 }
 
 // Upload signs an upload, transfers data to storage, and notifies the server.
+//
+// A server refusal returns *teamspeak.ServerError (2049 without upload,
+// delete-on-replace on 6.0.0-beta15+, or directory-create power; 2054 for
+// server-disallowed path characters); a storage failure or notification refusal
+// returns *TransferError.
 //
 // Experimental: TeamSpeak does not document S3 file transfer; this may change in a minor release.
 func (f *Files) Upload(

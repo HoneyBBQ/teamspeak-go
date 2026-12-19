@@ -431,7 +431,7 @@ created by `s3.New(c, s3.Options{})` asks the server for a presigned URL over
 the voice connection and moves the bytes with an HTTPS request to the storage;
 nothing goes through the file transfer port, and classic TCP file transfer above
 reaches a separate store. TeamSpeak does not document these commands, so
-`file/s3` is marked `Experimental:`. Measured on TeamSpeak 6 6.0.0-beta14.
+`file/s3` is marked `Experimental:`. Measured on TeamSpeak 6 6.0.0-beta15.
 
 | Method / Function | Description |
 |---|---|
@@ -481,20 +481,27 @@ data, err = s3Files.Download(ctx, cid, "/docs/notes.txt", s3.DownloadOptions{})
   routes the request through a proxy, trusts another certificate authority or
   traces it.
 - A refusal by the server is the `*teamspeak.ServerError` it sends: 2049
-  (invalid file permissions) for an upload or download without the power, 2568
-  for a delete or a rename without it.
-- A rename is a copy the server makes in the storage, and its copy request
-  leaves the `x-amz-copy-source` header unsigned, which a storage that checks
-  signatures refuses (RustFS, versitygw, SeaweedFS and CloudServer did,
-  measured on 6.0.0-beta13.1/beta14): the server answers `success=0`, `Rename`
-  returns an `*s3.TransferError` and the file stays. A storage that checks none,
-  such as S3Mock, takes it. A file already at the new path is replaced, and
-  there is no move to another channel. `RenameFiles` is answered once, for
-  its last rename only, so an earlier failure goes unreported; after a batch
-  whose last rename failed, the list the server keeps shows the others a moment
-  later rather than at once.
-- A rename or delete without the power is refused with 2568, and a batch
-  delete then deletes nothing.
+  (invalid file permissions) for an upload or download without the power (or
+  replacing an existing file on upload without delete power on 6.0.0-beta15+),
+  2568 (insufficient client permissions) for a list without browse power or for
+  a missing channel (6.0.0-beta15+), a delete or rename without the power, or
+  renaming onto an existing file without delete power, and 2054 (invalid file
+  path) for server-disallowed characters (`?`, `*`, `:`, `\`, `<`, `>`, `"` and
+  `|`) or renaming a path onto itself.
+- A rename copies the file in storage and deletes the old one; a file already
+  at the new path is replaced (requiring delete power from TeamSpeak 6
+  6.0.0-beta15 on), and there is no move to another channel. TeamSpeak 6
+  6.0.0-beta15 signs the copy request properly, so renames succeed on
+  signature-verifying storages such as RustFS (earlier `6.0.0-beta13.1` /
+  `beta14` servers left `x-amz-copy-source` unsigned, causing
+  signature-checking storages to refuse the copy and leave the file where it
+  was). Renaming a path onto itself is refused with `*teamspeak.ServerError`
+  2054 on 6.0.0-beta15+, and a missing source returns `*s3.TransferError`.
+  `RenameFiles` is answered once, for its last rename only, so an earlier
+  failure goes unreported; after a batch whose last rename failed, the list the
+  server keeps shows the others a moment later rather than at once.
+- A delete without the power is refused with 2568, and a batch delete then
+  deletes nothing.
 - They run on the voice connection; WebQuery refuses them as unknown commands.
 
 #### Avatars and icons over S3
