@@ -21,6 +21,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/prop"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
@@ -608,7 +609,8 @@ func TestQueryAdmin_MessageFlag(t *testing.T) {
 // whose credentials every other test uses, so it is not run: there is no way
 // to put the password back.
 func TestQueryAdmin_SetQueryLoginIsNotRun(t *testing.T) {
-	t.Skip("SetQueryLogin replaces the password of the login it runs under, which here is the fixture's serveradmin")
+	teststrict.Skip(t, teststrict.CategoryDestructiveOptIn,
+		"SetQueryLogin replaces the password of the login it runs under, which here is the fixture's serveradmin")
 }
 
 // The server-wide getters answer with the numbers and addresses of a running
@@ -755,7 +757,8 @@ func assertFindByUID(ctx context.Context, t *testing.T, finder interface {
 func TestVoiceDatabaseByUID(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport != "ssh" {
-			t.Skip("the voice variant runs once, beside the SSH connection")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"the voice variant runs once, beside the SSH connection")
 		}
 		voice := adminVoice(t, c)
 		name, err := c.GetClientNameByUID(adminCtx(t), voice.UID())

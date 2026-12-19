@@ -23,6 +23,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 )
 
 const eventTimeout = 8 * time.Second
@@ -116,7 +117,7 @@ func connectLive(t *testing.T, nickname, channel string, opts ...client.Option) 
 func requireLive(t *testing.T) *live {
 	t.Helper()
 	if os.Getenv("TEAMSPEAK_ADDR") == "" {
-		t.Skip("TEAMSPEAK_ADDR not set")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_ADDR not set")
 	}
 	liveMu.Lock()
 	defer liveMu.Unlock()
@@ -149,7 +150,7 @@ func requireTS6(t *testing.T) *live {
 	t.Helper()
 	l := requireLive(t)
 	if l.family != client.ServerFamilyTS6 {
-		t.Skip("not a TeamSpeak 6 server")
+		teststrict.Skip(t, teststrict.CategoryStreamTS6, "not a TeamSpeak 6 server")
 	}
 	t.Cleanup(func() { l.reset(t) })
 

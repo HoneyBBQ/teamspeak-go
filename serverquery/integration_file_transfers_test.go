@@ -21,6 +21,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/file/classic"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -389,7 +390,8 @@ func TestQueryFiles_OneCallTransfers(t *testing.T) {
 func TestVoiceFiles_OneCallTransfers(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport != "ssh" {
-			t.Skip("the voice variant runs once, beside the SSH connection")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"the voice variant runs once, beside the SSH connection")
 		}
 		ctx := adminCtx(t)
 		groups, err := c.ListServerGroups(ctx, teamspeak.ServerGroupListOptions{})
@@ -400,7 +402,8 @@ func TestVoiceFiles_OneCallTransfers(t *testing.T) {
 			return g.Type == teamspeak.GroupRegular && g.Name == "Server Admin"
 		})
 		if i < 0 {
-			t.Skip("no regular Server Admin group for a voice client to manage files with")
+			teststrict.Skip(t, teststrict.CategoryFixtureMissing,
+				"no regular Server Admin group for a voice client to manage files with")
 		}
 		time.Sleep(1100 * time.Millisecond)
 		voice := voiceClient(t, "ts-go-ft-"+strconv.FormatInt(time.Now().UnixNano()%1e6, 36))

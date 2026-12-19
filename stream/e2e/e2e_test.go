@@ -10,6 +10,7 @@ package e2e
 import (
 	"context"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -296,16 +297,38 @@ func (v *viewerSide) answer(t *testing.T, view *stream.View, wire *sizes) {
 	}()
 }
 
+// strictSkip enforces TEAMSPEAK_CI_STRICT=1 / TEAMSPEAK_CI_MATRIX for this
+// standalone submodule, which cannot import the parent module's internal
+// teststrict package.
+func strictSkip(t *testing.T, allowOnTS3 bool, reason string) {
+	t.Helper()
+	if os.Getenv("TEAMSPEAK_CI_STRICT") != "1" {
+		t.Skip(reason)
+	}
+	matrix := strings.ToLower(strings.TrimSpace(os.Getenv("TEAMSPEAK_CI_MATRIX")))
+	switch matrix {
+	case "ts3":
+		if allowOnTS3 {
+			t.Skip(reason)
+		}
+	case "ts6":
+	default:
+		t.Fatalf("[TEAMSPEAK_CI_STRICT=1] TEAMSPEAK_CI_MATRIX must be \"ts3\" or \"ts6\" (got %q)",
+			os.Getenv("TEAMSPEAK_CI_MATRIX"))
+	}
+	t.Fatalf("[TEAMSPEAK_CI_STRICT=1] unexpected skip in %q matrix leg: %s", matrix, reason)
+}
+
 func TestLive_PublisherToViewerCarriesRTP(t *testing.T) {
 	if os.Getenv("TEAMSPEAK_ADDR") == "" {
-		t.Skip("TEAMSPEAK_ADDR not set")
+		strictSkip(t, false, "TEAMSPEAK_ADDR not set")
 	}
 	a, b := connect(t, "go-e2e-pub"), connect(t, "go-e2e-view")
 	publisher, viewer := stream.New(a, stream.Options{}), stream.New(b, stream.Options{})
 	t.Cleanup(func() { _ = viewer.Close(context.WithoutCancel(t.Context())) })
 	t.Cleanup(func() { _ = publisher.Close(context.WithoutCancel(t.Context())) })
 	if !publisher.Supported() {
-		t.Skip("not a TeamSpeak 6 server")
+		strictSkip(t, true, "not a TeamSpeak 6 server")
 	}
 	var wire sizes
 	pub, info := publishAndFind(t, publisher, viewer)

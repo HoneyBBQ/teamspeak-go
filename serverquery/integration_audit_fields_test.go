@@ -9,6 +9,7 @@ import (
 	"time"
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/notify"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
@@ -215,7 +216,7 @@ func TestQueryAdmin_TempPasswordTargetChannelPassword(t *testing.T) {
 func TestQueryAdmin_EnterMoveLeaveChannels(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport == "web" {
-			t.Skip("WebQuery delivers no events")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch, "WebQuery delivers no events")
 		}
 		ctx := adminCtx(t)
 		enter := make(chan teamspeak.ClientEnterEvent, 8)
@@ -311,10 +312,10 @@ func awaitEvent[T any](t *testing.T, ch <-chan T, what string) T {
 func TestQueryAdmin_BanUpdateNotification(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, family teamspeak.ServerFamily, transport string) {
 		if transport == "web" {
-			t.Skip("WebQuery delivers no events")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch, "WebQuery delivers no events")
 		}
 		if family != teamspeak.ServerFamilyTS6 {
-			t.Skip("the bans category is TeamSpeak 6 only")
+			teststrict.Skip(t, teststrict.CategoryTS6Only, "the bans category is TeamSpeak 6 only")
 		}
 		ctx := adminCtx(t)
 		got := make(chan teamspeak.NotificationEvent, 16)
@@ -380,7 +381,7 @@ func withinDeadline[T any](t *testing.T, ch <-chan T) <-chan T {
 func TestQueryAdmin_TokenUsedNotification(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport == "web" {
-			t.Skip("WebQuery delivers no events")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch, "WebQuery delivers no events")
 		}
 		ctx := adminCtx(t)
 		got := make(chan teamspeak.NotificationEvent, 4)

@@ -14,6 +14,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/internal/livetest"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -44,7 +45,8 @@ func requireLivePair(t *testing.T) livePair {
 		}
 	}
 	if subject.ChannelID() != observer.ChannelID() {
-		t.Skipf("the shared client is in channel %d and the peer in %d: a bystander needs the same channel",
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing,
+			"the shared client is in channel %d and the peer in %d: a bystander needs the same channel",
 			subject.ChannelID(), observer.ChannelID())
 	}
 
@@ -67,7 +69,8 @@ func requireLivePair(t *testing.T) livePair {
 			break
 		}
 		if time.Now().After(deadline) {
-			t.Skipf("the peer does not know the shared client (clid %d) after %s", subject.ClientID(), liveEventWait)
+			teststrict.Skipf(t, teststrict.CategoryFixtureMissing,
+				"the peer does not know the shared client (clid %d) after %s", subject.ClientID(), liveEventWait)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -160,8 +163,9 @@ func requireAdmin(t *testing.T) *serverquery.Client {
 	case os.Getenv("TEAMSPEAK_QUERY_KIND") == "web" && os.Getenv("TEAMSPEAK_QUERY_URL") != "":
 		dialer = serverquery.Web(os.Getenv("TEAMSPEAK_QUERY_URL"), os.Getenv("TEAMSPEAK_QUERY_API_KEY"))
 	default:
-		t.Skipf("no administrator query endpoint provisioned (TEAMSPEAK_QUERY_KIND=%q): "+
-			"a group change needs one", os.Getenv("TEAMSPEAK_QUERY_KIND"))
+		teststrict.Skipf(t, teststrict.CategoryEnvMissing,
+			"no administrator query endpoint provisioned (TEAMSPEAK_QUERY_KIND=%q): "+
+				"a group change needs one", os.Getenv("TEAMSPEAK_QUERY_KIND"))
 	}
 	admin, err := serverquery.New(dialer, append(opts, serverquery.WithServer(1))...)
 	if err != nil {
@@ -196,7 +200,8 @@ func temporaryGroup(t *testing.T, p livePair, admin *serverquery.Client) teamspe
 		}
 	}
 	if template == 0 {
-		t.Skip("the server has no regular group named Guest to copy for the temporary group")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing,
+			"the server has no regular group named Guest to copy for the temporary group")
 	}
 	name := fmt.Sprintf("live-state-%d", time.Now().UnixNano())
 	gid, err := admin.CopyServerGroup(t.Context(), template, 0, name, teamspeak.GroupRegular)
@@ -379,7 +384,8 @@ func TestIntegration_ChannelGroupChangeIsReportedAndRefreshesTheRecord(t *testin
 		}
 	}
 	if target == 0 {
-		t.Skipf("the server has no regular channel group other than %d to switch to", original)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing,
+			"the server has no regular channel group other than %d to switch to", original)
 	}
 	t.Cleanup(func() {
 		restore, cancel := cleanupContext()

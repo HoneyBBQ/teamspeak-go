@@ -23,6 +23,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 )
 
 // Helpers of the live voice tests. The contract tests of the voice receiver
@@ -53,7 +54,8 @@ type x5Log struct {
 func newX5Log(t *testing.T) *x5Log {
 	t.Helper()
 	if os.Getenv("X5") == "" {
-		t.Skip("the X5 voice measurements take minutes a server; set X5=1 to run them")
+		teststrict.Skip(t, teststrict.CategoryX5OptIn,
+			"the X5 voice measurements take minutes a server; set X5=1 to run them")
 	}
 
 	return newVoiceLog(t)

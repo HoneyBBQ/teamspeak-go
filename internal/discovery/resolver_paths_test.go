@@ -10,11 +10,13 @@ import (
 
 var errNoRecord = errors.New("no such record")
 
-// deadAddr is a local address nothing listens on.
-func deadAddr(t *testing.T) string {
+// deadAddr is a local address nothing listens on. Call it only after any live
+// local test listeners are already bound so the OS kernel cannot reuse this
+// closed ephemeral port for a live server.
+func deadAddr(ctx context.Context, t *testing.T) string {
 	t.Helper()
 	var lc net.ListenConfig
-	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Listen: %v", err)
 	}
@@ -35,7 +37,8 @@ type fakeNet struct {
 	asked    []string
 }
 
-func (f *fakeNet) install(r *Resolver) {
+func (f *fakeNet) install(t *testing.T, r *Resolver) {
+	t.Helper()
 	r.lookupSRV = func(_ context.Context, service, _, name string) (string, []*net.SRV, error) {
 		key := service + "/" + name
 		f.srvAsked = append(f.srvAsked, key)
@@ -49,6 +52,12 @@ func (f *fakeNet) install(r *Resolver) {
 		f.asked = append(f.asked, server)
 		target, ok := f.servers[server]
 		if !ok {
+			if f.dead == "" {
+				// Bind and close after all live tsdnsServer listeners in
+				// f.servers are already open so the kernel cannot assign a
+				// live server's port to f.dead.
+				f.dead = deadAddr(ctx, t)
+			}
 			target = f.dead
 		}
 
@@ -70,7 +79,7 @@ func TestResolveSRVRecords(t *testing.T) {
 		{Target: "b.example.net.", Port: 9988}, {Target: "a.example.net.", Port: 9987},
 	}}}
 	r := newTestResolver()
-	f.install(r)
+	f.install(t, r)
 
 	got, err := r.Resolve(t.Context(), "example.com")
 	if err != nil {
@@ -87,14 +96,15 @@ func TestResolveSRVRecords(t *testing.T) {
 }
 
 func TestResolveTSDNSViaSRVSkipsAFailingTarget(t *testing.T) {
-	f := &fakeNet{dead: deadAddr(t)}
 	good := tsdnsServer(t, "1.2.3.4:$PORT [::1]", false)
-	f.srv = map[string][]*net.SRV{"tsdns/voice.example.com": {
-		{Target: "down.example.net.", Port: 41144}, {Target: "up.example.net.", Port: 41144},
-	}}
-	f.servers = map[string]string{"up.example.net:41144": good}
+	f := &fakeNet{
+		srv: map[string][]*net.SRV{"tsdns/voice.example.com": {
+			{Target: "down.example.net.", Port: 41144}, {Target: "up.example.net.", Port: 41144},
+		}},
+		servers: map[string]string{"up.example.net:41144": good},
+	}
 	r := newTestResolver()
-	f.install(r)
+	f.install(t, r)
 
 	got, err := r.Resolve(t.Context(), "voice.example.com:4321")
 	if err != nil {
@@ -114,10 +124,11 @@ func TestResolveTSDNSViaSRVSkipsAFailingTarget(t *testing.T) {
 }
 
 func TestResolveTSDNSDirectAsksTheMostSpecificDomainFirst(t *testing.T) {
-	f := &fakeNet{dead: deadAddr(t)}
-	f.servers = map[string]string{"example.com:41144": tsdnsServer(t, "203.0.113.9:7000", false)}
+	f := &fakeNet{
+		servers: map[string]string{"example.com:41144": tsdnsServer(t, "203.0.113.9:7000", false)},
+	}
 	r := newTestResolver()
-	f.install(r)
+	f.install(t, r)
 
 	got, err := r.Resolve(t.Context(), "voice.example.com")
 	if err != nil {
@@ -132,9 +143,9 @@ func TestResolveTSDNSDirectAsksTheMostSpecificDomainFirst(t *testing.T) {
 }
 
 func TestResolveFallsBackToDirect(t *testing.T) {
-	f := &fakeNet{dead: deadAddr(t)}
+	f := &fakeNet{}
 	r := newTestResolver()
-	f.install(r)
+	f.install(t, r)
 
 	got, err := r.Resolve(t.Context(), "voice.example.com:5555")
 	if err != nil {
@@ -148,7 +159,7 @@ func TestResolveFallsBackToDirect(t *testing.T) {
 func TestResolveServesTheSecondCallFromTheCache(t *testing.T) {
 	f := &fakeNet{srv: map[string][]*net.SRV{"ts3/example.com": {{Target: "a.example.net.", Port: 9987}}}}
 	r := newTestResolver()
-	f.install(r)
+	f.install(t, r)
 
 	first, err := r.Resolve(t.Context(), "example.com")
 	if err != nil {

@@ -1,5 +1,3 @@
-//go:build integration
-
 // Package livetest holds what the live tests of more than one package share.
 package livetest
 
@@ -8,7 +6,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
@@ -26,11 +26,41 @@ const EnvSSHKnownHosts = "TEAMSPEAK_QUERY_SSH_KNOWN_HOSTS"
 // before any authentication: the check runs first, which is the point.
 var errKeyRecorded = errors.New("the host key has been recorded")
 
-// PresentedHostKey is the host key the server at addr presents.
-func PresentedHostKey(t *testing.T, addr string) ssh.PublicKey {
-	t.Helper()
-	// The host key is checked before authentication, so a probe that is
-	// refused for its credentials has still seen the key.
+// Probe timing knobs. A TeamSpeak 3 server that is still tearing down an
+// aborted SSH handshake accepts the next connection and drops it immediately
+// with EOF (0–3 ms window on TS3 3.13.x), so the process probes each address
+// once, retries transient dial EOFs, and waits briefly after the one-time
+// probe closes before returning the key to callers.
+var (
+	probeAttempts   = 3
+	probeDialWait   = 5 * time.Second
+	probeRetryDelay = 150 * time.Millisecond
+	probeTeardown   = 50 * time.Millisecond
+)
+
+type hostKeySlot struct {
+	key ssh.PublicKey
+	mu  sync.Mutex
+}
+
+var (
+	hostKeyMu    sync.Mutex
+	hostKeyCache = make(map[string]*hostKeySlot)
+)
+
+func slotFor(addr string) *hostKeySlot {
+	hostKeyMu.Lock()
+	defer hostKeyMu.Unlock()
+	slot, ok := hostKeyCache[addr]
+	if !ok {
+		slot = &hostKeySlot{}
+		hostKeyCache[addr] = slot
+	}
+
+	return slot
+}
+
+func probeOnce(addr string) (ssh.PublicKey, error) {
 	var key ssh.PublicKey
 	probe := &ssh.ClientConfig{
 		User: "probe",
@@ -43,16 +73,56 @@ func PresentedHostKey(t *testing.T, addr string) ssh.PublicKey {
 
 			return errKeyRecorded
 		},
+		Timeout: probeDialWait,
 	}
 	// The dial is expected to fail — the callback refuses the key — which is
 	// what ends the probe after the key has been captured.
-	conn, _ := ssh.Dial("tcp", addr, probe)
+	conn, err := ssh.Dial("tcp", addr, probe)
 	if conn != nil {
 		_ = conn.Close()
 	}
-	if key == nil {
-		t.Fatalf("the server at %s presented no host key", addr)
+
+	return key, err
+}
+
+func presentedHostKey(tb testing.TB, addr string) (ssh.PublicKey, bool) {
+	tb.Helper()
+	slot := slotFor(addr)
+	slot.mu.Lock()
+	defer slot.mu.Unlock()
+	if slot.key != nil {
+		return slot.key, false
 	}
+
+	var lastErr error
+	for attempt := 1; attempt <= probeAttempts; attempt++ {
+		key, err := probeOnce(addr)
+		if key != nil {
+			// Let the server finish closing the aborted probe handshake before
+			// the caller immediately dials its real SSH session.
+			if probeTeardown > 0 {
+				time.Sleep(probeTeardown)
+			}
+			slot.key = key
+
+			return key, true
+		}
+		lastErr = err
+		if attempt < probeAttempts && probeRetryDelay > 0 {
+			time.Sleep(time.Duration(attempt) * probeRetryDelay)
+		}
+	}
+	tb.Fatalf("the server at %s presented no host key (last error: %v)", addr, lastErr)
+
+	return nil, false
+}
+
+// PresentedHostKey returns the host key the server at addr presents, memoized
+// per address for the lifetime of the test process so repeated SSH tests do
+// not repeatedly open and abort SSH handshakes against TeamSpeak 3's libssh.
+func PresentedHostKey(t *testing.T, addr string) ssh.PublicKey {
+	t.Helper()
+	key, _ := presentedHostKey(t, addr)
 
 	return key
 }
@@ -71,16 +141,20 @@ func WriteKnownHosts(t *testing.T, addr string, key ssh.PublicKey) string {
 }
 
 // KnownHostsFor returns the known_hosts file an SSH test verifies against: the
-// one the caller named, or one recorded from the server itself. There is no
-// path that accepts any key, so the check is exercised either way.
+// one the caller named, or one recorded from the server itself. The host key
+// probe is memoized per address across tests so the server is probed once per
+// process. There is no path that accepts any key, so the check is exercised
+// either way.
 func KnownHostsFor(t *testing.T, addr string) string {
 	t.Helper()
 	if path := os.Getenv(EnvSSHKnownHosts); path != "" {
 		return path
 	}
 
-	key := PresentedHostKey(t, addr)
-	t.Logf("verifying %s against the key it presented: %s", addr, ssh.FingerprintSHA256(key))
+	key, probed := presentedHostKey(t, addr)
+	if probed {
+		t.Logf("verifying %s against the key it presented: %s", addr, ssh.FingerprintSHA256(key))
+	}
 
 	return WriteKnownHosts(t, addr, key)
 }

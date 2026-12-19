@@ -38,6 +38,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/versions"
 )
 
@@ -91,7 +92,8 @@ func requireTeamSpeakAddr(t *testing.T) string {
 	t.Helper()
 	addr := os.Getenv("TEAMSPEAK_ADDR")
 	if addr == "" {
-		t.Skip("TEAMSPEAK_ADDR not set — skip integration test (set TEAMSPEAK_ADDR=host:port to enable)")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing,
+			"TEAMSPEAK_ADDR not set — skip integration test (set TEAMSPEAK_ADDR=host:port to enable)")
 	}
 
 	return addr
@@ -461,7 +463,7 @@ func TestIntegration_ListChannels(t *testing.T) {
 
 func TestIntegration_JoinsConfiguredDefaultChannel(t *testing.T) {
 	if integrationDefaultChannel == "" {
-		t.Skip("TEAMSPEAK_DEFAULT_CHANNEL not set")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "TEAMSPEAK_DEFAULT_CHANNEL not set")
 	}
 
 	c := requireSharedClient(t)

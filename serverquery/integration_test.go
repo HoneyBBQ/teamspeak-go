@@ -38,6 +38,7 @@ import (
 
 	"github.com/honeybbq/teamspeak-go/internal/livetest"
 	"github.com/honeybbq/teamspeak-go/internal/sshalgo"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"golang.org/x/crypto/ssh"
 	"golang.org/x/crypto/ssh/knownhosts"
 
@@ -94,7 +95,8 @@ func tcpVars(t *testing.T) (string, string, string) {
 	login := os.Getenv(envLogin)
 	password := os.Getenv(envPassword)
 	if host == "" || port == "" || login == "" || password == "" {
-		t.Skipf("%s, %s, %s and %s not set — skipping the raw ServerQuery test",
+		teststrict.Skipf(t, teststrict.CategoryTCPQueryOnly,
+			"%s, %s, %s and %s not set — skipping the raw ServerQuery test",
 			envHost, envPort, envLogin, envPassword)
 	}
 
@@ -107,7 +109,8 @@ func webVars(t *testing.T) (string, string) {
 	base := os.Getenv(envWebURL)
 	apiKey := os.Getenv(envAPIKey)
 	if base == "" || apiKey == "" {
-		t.Skipf("%s and %s not set — skipping the WebQuery test", envWebURL, envAPIKey)
+		teststrict.Skipf(t, teststrict.CategoryEnvMissing,
+			"%s and %s not set — skipping the WebQuery test", envWebURL, envAPIKey)
 	}
 
 	return base, apiKey
@@ -122,7 +125,8 @@ func sshVars(t *testing.T) (string, string, string) {
 	user := os.Getenv(envSSHUser)
 	password := os.Getenv(envSSHPass)
 	if host == "" || port == "" || user == "" || password == "" {
-		t.Skipf("%s, %s, %s and %s not set — skipping the SSH test",
+		teststrict.Skipf(t, teststrict.CategoryEnvMissing,
+			"%s, %s, %s and %s not set — skipping the SSH test",
 			envSSHHost, envSSHPort, envSSHUser, envSSHPass)
 	}
 
@@ -203,14 +207,30 @@ func fiveEvents() serverquery.Option {
 		serverquery.CategoryTextServer, serverquery.CategoryTextChannel, serverquery.CategoryTextPrivate)
 }
 
+const (
+	openAttempts   = 3
+	openRetryDelay = 250 * time.Millisecond
+)
+
 // open connects c and registers a Disconnect for the end of the test.
+// Transient dial errors (excluding host key and auth refusals) are retried
+// briefly so a TeamSpeak 3 libssh teardown hiccup does not flake the suite.
 func open(t *testing.T, c *serverquery.Client) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancel()
-	err := c.Connect(ctx)
-	if err != nil {
-		t.Fatalf("Connect: %v", err)
+	var err error
+	for attempt := 1; attempt <= openAttempts; attempt++ {
+		ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+		err = c.Connect(ctx)
+		cancel()
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, serverquery.ErrDial) || errors.Is(err, serverquery.ErrHostKey) ||
+			errors.Is(err, serverquery.ErrAuth) || attempt == openAttempts {
+			t.Fatalf("Connect: %v", err)
+		}
+		t.Logf("Connect attempt %d/%d transient dial failure: %v", attempt, openAttempts, err)
+		time.Sleep(time.Duration(attempt) * openRetryDelay)
 	}
 	t.Cleanup(func() {
 		// Its own context: the test's may already be done.
@@ -664,7 +684,8 @@ func assertOwnChannelKick(t *testing.T, c *serverquery.Client) {
 	name := os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL")
 	password := os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD")
 	if name == "" {
-		t.Skip("TEAMSPEAK_PASSWORD_CHANNEL not set, so there is no channel to be kicked out of")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing,
+			"TEAMSPEAK_PASSWORD_CHANNEL not set, so there is no channel to be kicked out of")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -723,7 +744,8 @@ func sendMessageFromVoiceClient(t *testing.T, channel string) {
 	t.Helper()
 	addr := os.Getenv("TEAMSPEAK_ADDR")
 	if addr == "" {
-		t.Skip("TEAMSPEAK_ADDR not set, so no voice client can send the message")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing,
+			"TEAMSPEAK_ADDR not set, so no voice client can send the message")
 	}
 	id, err := identity.Generate(t.Context(), 8)
 	if err != nil {

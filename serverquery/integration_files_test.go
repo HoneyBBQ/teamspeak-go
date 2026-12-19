@@ -20,6 +20,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/errcode"
 	"github.com/honeybbq/teamspeak-go/file/classic"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/perm"
 	"github.com/honeybbq/teamspeak-go/prop"
 	"github.com/honeybbq/teamspeak-go/serverquery"
@@ -46,7 +47,7 @@ func scratchChannel(t *testing.T, c *serverquery.Client, prefix string) teamspea
 func skipOutOfScope(t *testing.T, err error, what string) {
 	t.Helper()
 	if serverCode(err) == 5120 {
-		t.Skipf("%s: %v", what, err)
+		teststrict.Skipf(t, teststrict.CategoryTransportMismatch, "%s: %v", what, err)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/identity"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -72,7 +73,8 @@ func requireAdminWith(t *testing.T, extra ...serverquery.Option) *serverquery.Cl
 	case os.Getenv("TEAMSPEAK_QUERY_KIND") == "web" && os.Getenv("TEAMSPEAK_QUERY_URL") != "":
 		dialer = serverquery.Web(os.Getenv("TEAMSPEAK_QUERY_URL"), os.Getenv("TEAMSPEAK_QUERY_API_KEY"))
 	default:
-		t.Skipf("no administrator query endpoint provisioned (TEAMSPEAK_QUERY_KIND=%q)", os.Getenv("TEAMSPEAK_QUERY_KIND"))
+		teststrict.Skipf(t, teststrict.CategoryEnvMissing,
+			"no administrator query endpoint provisioned (TEAMSPEAK_QUERY_KIND=%q)", os.Getenv("TEAMSPEAK_QUERY_KIND"))
 	}
 	admin, err := serverquery.New(dialer, append(append(opts, serverquery.WithServer(1)), extra...)...)
 	if err != nil {
@@ -159,7 +161,7 @@ func guestCopy(t *testing.T, admin *serverquery.Client, prefix string) teamspeak
 		}
 	}
 	if template == 0 {
-		t.Skip("the server has no regular group named Guest to copy")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "the server has no regular group named Guest to copy")
 	}
 	name := fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()%1e9)
 	gid, err := admin.CopyServerGroup(t.Context(), template, 0, name, teamspeak.GroupRegular)
@@ -186,7 +188,7 @@ func channelGroupCopy(t *testing.T, admin *serverquery.Client, prefix string) te
 		}
 	}
 	if template == 0 {
-		t.Skip("the server has no regular channel group to copy")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "the server has no regular channel group to copy")
 	}
 	name := fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()%1e9)
 	cgid, err := admin.CopyChannelGroup(t.Context(), template, 0, name, teamspeak.GroupRegular)
@@ -441,7 +443,7 @@ func TestIntegration_ConnectionInfoIsAnsweredAndReadByAnotherClient(t *testing.T
 
 func TestIntegration_VerifyServerPassword(t *testing.T) {
 	if integrationServerPassword == "" {
-		t.Skip("the fixture sets no server password: nothing to verify")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "the fixture sets no server password: nothing to verify")
 	}
 	c := liveClient(t, "verify-server")
 	start := time.Now()
@@ -461,7 +463,7 @@ func TestIntegration_VerifyServerPassword(t *testing.T) {
 func TestIntegration_VerifyChannelPassword(t *testing.T) {
 	name, password := os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL"), os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL_PASSWORD")
 	if name == "" || password == "" {
-		t.Skip("the fixture provisions no password channel")
+		teststrict.Skip(t, teststrict.CategoryEnvMissing, "the fixture provisions no password channel")
 	}
 	c := liveClient(t, "verify-channel")
 	start := time.Now()
@@ -474,7 +476,7 @@ func TestIntegration_VerifyChannelPassword(t *testing.T) {
 		}
 	}
 	if cid == 0 {
-		t.Skipf("the server has no channel named %q", name)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing, "the server has no channel named %q", name)
 	}
 	before := c.ChannelID()
 	ok, err := c.VerifyChannelPassword(t.Context(), cid, password)

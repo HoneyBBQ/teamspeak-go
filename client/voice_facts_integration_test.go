@@ -15,6 +15,7 @@ import (
 
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
 
@@ -283,7 +284,7 @@ func TestIntegration_X5_T5_WhisperPacketForms(t *testing.T) {
 // listener wraps too. Opt in with X5_WRAP_FULL=1: it takes about 100 seconds.
 func TestIntegration_X5_T7_WraparoundFull(t *testing.T) {
 	if os.Getenv("X5_WRAP_FULL") == "" {
-		t.Skip("set X5_WRAP_FULL=1 to send 65700 frames")
+		teststrict.Skip(t, teststrict.CategoryX5OptIn, "set X5_WRAP_FULL=1 to send 65700 frames")
 	}
 	l := newX5Log(t)
 	a, b := x5Connect(t, "x5t7f-a"), x5Connect(t, "x5t7f-b")

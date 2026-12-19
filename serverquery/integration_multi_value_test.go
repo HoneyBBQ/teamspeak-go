@@ -21,6 +21,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/perm"
 	"github.com/honeybbq/teamspeak-go/serverquery"
 )
@@ -221,7 +222,8 @@ func adminVoice(t *testing.T, c *serverquery.Client) *client.Client {
 		return g.Type == teamspeak.GroupRegular && g.Name == "Server Admin"
 	})
 	if i < 0 {
-		t.Skip("no regular Server Admin group for a voice client to act with")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing,
+			"no regular Server Admin group for a voice client to act with")
 	}
 	actors := batchTargets(t, c, 1, "ac")
 	err = c.AddClientsToServerGroup(adminCtx(t), groups[i].ID, dbids(actors[0]), teamspeak.ServerGroupMembersOptions{})
@@ -245,7 +247,8 @@ func TestQueryMulti_MoveAndKickClients(t *testing.T) {
 func TestVoiceMulti_MoveAndKickClients(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport != "ssh" {
-			t.Skip("the voice variant runs once, beside the SSH connection")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"the voice variant runs once, beside the SSH connection")
 		}
 		voice := adminVoice(t, c)
 		runMoveAndKick(t, voice, c, "v")
@@ -328,7 +331,8 @@ func TestQueryMulti_BanClients(t *testing.T) {
 func TestVoiceMulti_BanClients(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport != "ssh" {
-			t.Skip("the voice variant runs once, beside the SSH connection")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"the voice variant runs once, beside the SSH connection")
 		}
 		voice := adminVoice(t, c)
 		runBanClients(t, voice, c, "bv")
@@ -416,7 +420,8 @@ func TestQueryMulti_ServerGroupMembers(t *testing.T) {
 func TestVoiceMulti_ServerGroupMembers(t *testing.T) {
 	forEachTransport(t, 1, func(t *testing.T, c *serverquery.Client, _ teamspeak.ServerFamily, transport string) {
 		if transport != "ssh" {
-			t.Skip("the voice variant runs once, beside the SSH connection")
+			teststrict.Skip(t, teststrict.CategoryTransportMismatch,
+				"the voice variant runs once, beside the SSH connection")
 		}
 		voice := adminVoice(t, c)
 		runGroupMembers(t, voice, c, "gv")
@@ -697,7 +702,7 @@ func TestQueryMulti_ServerGroupPermissionsByType(t *testing.T) {
 			return g.Type == teamspeak.GroupRegular && g.Name == "Server Admin"
 		})
 		if i < 0 {
-			t.Skip("no regular Server Admin group to look at")
+			teststrict.Skip(t, teststrict.CategoryFixtureMissing, "no regular Server Admin group to look at")
 		}
 		group := groups[i]
 		poke := teamspeak.PermissionByName(perm.ClientPokePower)

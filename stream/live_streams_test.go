@@ -14,6 +14,7 @@ import (
 	teamspeak "github.com/honeybbq/teamspeak-go"
 	"github.com/honeybbq/teamspeak-go/client"
 	"github.com/honeybbq/teamspeak-go/errcode"
+	"github.com/honeybbq/teamspeak-go/internal/teststrict"
 	"github.com/honeybbq/teamspeak-go/internal/wire"
 )
 
@@ -120,7 +121,7 @@ func TestLive_FindsAStreamThatWasRunningBeforeTheClientCame(t *testing.T) {
 func TestLive_FindsAStreamWhenTheClientMovesIntoItsChannel(t *testing.T) {
 	l := requireTS6(t)
 	if l.other == 0 {
-		t.Skip("no second channel")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "no second channel")
 	}
 	late := connectLive(t, "go-stream-mover", os.Getenv("TEAMSPEAK_PASSWORD_CHANNEL"))
 	t.Cleanup(func() { _ = late.Disconnect(context.WithoutCancel(t.Context())) })
@@ -498,7 +499,7 @@ func TestLive_ReportsASecondRequestToWatchAsTheServers5638(t *testing.T) {
 func TestLive_KeepsTheStreamAndItsSignallingWhenThePublisherChangesChannel(t *testing.T) {
 	l := requireTS6(t)
 	if l.other == 0 {
-		t.Skip("no second channel")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "no second channel")
 	}
 	p := connectedPair(t, l)
 	err := l.a.MoveClient(t.Context(), l.a.ClientID(), l.other, teamspeak.ClientMoveOptions{Password: l.otherPassword})
@@ -726,7 +727,7 @@ func TestLive_RejectsWatchOfAnIdNobodyAnnouncedWithoutAskingTheServer(t *testing
 func TestLive_KnowsWhoAskedFromAChannelItDoesNotFollowAndLeavesTheirRememberedDenialUnanswered(t *testing.T) {
 	l := requireTS6(t)
 	if l.other == 0 {
-		t.Skip("no second channel")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "no second channel")
 	}
 	_, viewer, pub, info := publishAndSee(t, l, "across", Options{RememberDenied: true})
 	err := l.a.UnsubscribeChannel(t.Context(), l.other)
@@ -1078,7 +1079,7 @@ func TestLive_RejectsAPublishInFlightWhenTheConnectionEndsAndPublishesOnTheNextO
 func TestLive_RefusesPublishAndWatchAtOnceWithoutSendingOnAServerWithoutStreams(t *testing.T) {
 	l := requireLive(t)
 	if l.family != client.ServerFamilyTS3 {
-		t.Skip("not a TeamSpeak 3 server")
+		teststrict.Skip(t, teststrict.CategoryTS3Only, "not a TeamSpeak 3 server")
 	}
 	s := attach(t, l.a, Options{})
 	start := time.Now()
@@ -1112,7 +1113,7 @@ func TestLive_RefusesPublishAndWatchAtOnceWithoutSendingOnAServerWithoutStreams(
 func TestLive_EndsAStreamLocallyWhenAJoinRequestIsAnsweredThatItDoesNotExist(t *testing.T) {
 	l := requireTS6(t)
 	if l.other == 0 {
-		t.Skip("no second channel")
+		teststrict.Skip(t, teststrict.CategoryFixtureMissing, "no second channel")
 	}
 	_, viewer, pub, info := publishAndSee(t, l, "unheard stop", Options{})
 	err := l.b.MoveClient(t.Context(), l.b.ClientID(), l.other, teamspeak.ClientMoveOptions{Password: l.otherPassword})
@@ -1127,7 +1128,8 @@ func TestLive_EndsAStreamLocallyWhenAJoinRequestIsAnsweredThatItDoesNotExist(t *
 	}
 	time.Sleep(time.Second)
 	if _, ok := viewer.Get(info.ID); !ok {
-		t.Skip("the stop was reported to the watcher out of the channel")
+		teststrict.Skip(t, teststrict.CategoryStreamStopRace,
+			"the stop was reported to the watcher out of the channel")
 	}
 	_, err = viewer.Watch(timeout(t, 10*time.Second), info.ID, WatchOptions{})
 	var ended *EndedError
@@ -1162,7 +1164,7 @@ func TestLive_NumbersEachSessionOfAClient(t *testing.T) {
 	defer cancel()
 	err = c.Connect(ctx)
 	if err != nil {
-		t.Skipf("reconnect: %v", err)
+		teststrict.Skipf(t, teststrict.CategoryFixtureMissing, "reconnect: %v", err)
 	}
 	t.Cleanup(func() { _ = c.Disconnect(context.WithoutCancel(t.Context())) })
 	if c.Session() <= first {
