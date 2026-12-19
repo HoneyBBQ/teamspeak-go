@@ -27,8 +27,27 @@
 # provisions over raw TCP, creates the WebQuery api key there (a TS3 server
 # prints none in its log), and writes the environment for both transports.
 #
-# Needs python3, to read WebQuery's JSON replies.
+# Needs go (for internal/tools/ts3query on raw TCP) and python3 (for WebQuery JSON).
 set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+QUERY_BIN="${TS3_QUERY_BIN:-}"
+QUERY_BIN_TMP=""
+cleanup_query_bin() {
+  if [ -n "$QUERY_BIN_TMP" ]; then
+    rm -f "$QUERY_BIN_TMP"
+  fi
+}
+trap cleanup_query_bin EXIT
+
+ensure_query_bin() {
+  if [ -n "$QUERY_BIN" ] && [ -x "$QUERY_BIN" ]; then
+    return 0
+  fi
+  QUERY_BIN_TMP="$(mktemp "${TMPDIR:-/tmp}/ts3query.XXXXXX")"
+  (cd "$REPO_ROOT" && go build -o "$QUERY_BIN_TMP" ./internal/tools/ts3query)
+  QUERY_BIN="$QUERY_BIN_TMP"
+}
 
 CONTAINER="${TS3_CONTAINER:-ts3}"
 QUERY_HOST="${TS3_QUERY_HOST:-}"
@@ -76,11 +95,21 @@ webquery_key_works() {
     -H "x-api-key: $1" "http://${QUERY_HTTP}/1/serverinfo" 2>/dev/null || true)" = "200" ]
 }
 
+# Send raw ServerQuery lines over direct TCP via internal/tools/ts3query (no
+# netcat or fixed sleep required: returns immediately once `quit` completes).
+send_raw_tcp() {
+  "$QUERY_BIN" send --host "$QUERY_HOST" --port "$QUERY_PORT" --timeout 10s
+}
+
 # The password whose server actually accepts it.
 tcp_password_works() {
   [ -n "$1" ] || return 1
   local reply
-  reply="$(printf 'login serveradmin %s\r\nquit\r\n' "$1" | nc -w 4 "$QUERY_HOST" "$QUERY_PORT" 2>/dev/null || true)"
+  if [ -n "$QUERY_HOST" ]; then
+    reply="$(printf 'login serveradmin %s\r\nquit\r\n' "$1" | send_raw_tcp 2>/dev/null || true)"
+  else
+    reply="$(printf 'login serveradmin %s\r\nquit\r\n' "$1" | docker exec -i "$CONTAINER" nc -w 4 127.0.0.1 "$QUERY_PORT" 2>/dev/null || true)"
+  fi
   printf '%s' "$reply" | grep -q 'error id=0'
 }
 
@@ -92,6 +121,10 @@ HTTP_API_KEY="${TS3_API_KEY:-}"
 USE_HTTP=""
 if [ -n "$QUERY_HTTP" ] && [ -z "$QUERY_HOST" ]; then
   USE_HTTP=1
+fi
+
+if [ -z "$USE_HTTP" ] && [ -n "$QUERY_HOST" ]; then
+  ensure_query_bin
 fi
 
 if [ -n "$USE_HTTP" ]; then
@@ -145,7 +178,7 @@ raw = sys.stdin.read()
 try:
     doc = json.loads(raw)
 except ValueError:
-    sys.stdout.write("error id=0 msg=unreadable_webquery_response\n")
+    sys.stdout.write("error id=9999 msg=unreadable_webquery_response\n")
     sys.exit(0)
 
 status = doc.get("status") or {}
@@ -166,7 +199,7 @@ http_request() {
     code="${response##*$'\n'}"
     body="${response%$'\n'*}"
   else
-    printf 'error id=0 msg=webquery_unreachable\n'
+    printf 'error id=9999 msg=webquery_unreachable\n'
     return 0
   fi
 
@@ -195,21 +228,12 @@ query_http_line() {
   http_request "/1/${name}?${query}"
 }
 
-query_tcp() {
-  if [ -n "$QUERY_HOST" ]; then
-    nc -w 4 "$QUERY_HOST" "$QUERY_PORT"
-    return
-  fi
-
-  docker exec -i "$CONTAINER" nc -w 4 127.0.0.1 "$QUERY_PORT"
-}
-
 # Send ServerQuery commands.
 #
 # Three transports, because the two server generations disagree about this:
 #
-#   TS3  raw ServerQuery on TCP 10011 (nc inside the container, or over the
-#        network in CI)
+#   TS3  raw ServerQuery on TCP 10011 (internal/tools/ts3query over direct TCP,
+#        or nc inside the container when no host is given)
 #   TS6  no raw query at all — it serves HTTP instead, so the same commands go
 #        over WebQuery, which TS3 also supports
 #
@@ -229,12 +253,21 @@ query() {
     return
   fi
 
+  if [ -n "$QUERY_HOST" ]; then
+    {
+      printf 'login serveradmin %s\r\nuse 1\r\n' "$ADMIN_PW"
+      while IFS= read -r line; do printf '%s\r\n' "$line"; done
+      printf 'quit\r\n'
+    } | send_raw_tcp
+    return
+  fi
+
   {
     printf 'login serveradmin %s\r\nuse 1\r\n' "$ADMIN_PW"
     while IFS= read -r line; do printf '%s\r\n' "$line"; done
     printf 'quit\r\n'
     sleep 2
-  } | query_tcp
+  } | docker exec -i "$CONTAINER" nc -w 4 127.0.0.1 "$QUERY_PORT"
 }
 
 # Run commands and fail on the first refusal. Both transports end up emitting
@@ -250,20 +283,23 @@ query() {
 # later as some unrelated complaint.
 command_output=""
 run_commands() {
-  local output code attempt
+  local input output code attempt
+  input="$(cat)"
   attempt=1
   while :; do
-    output="$(query)" || output="error id=0 msg=query_transport_failed"
+    if output="$(printf '%s\n' "$input" | query)"; then
+      code="$(printf '%s' "$output" | grep -o 'error id=[0-9]*' | grep -o '[0-9]*' | grep -v '^0$' | head -1 || true)"
+    else
+      output="error id=9999 msg=query_transport_failed"
+      code="9999"
+    fi
 
-    code="$(printf '%s' "$output" | grep -o 'error id=[0-9]*' | grep -o '[0-9]*' | grep -v '^0$' | head -1 || true)"
-
-    # 524 is "client is flooding", which the server clears on its own. Retrying
-    # is what makes this script survive being run from an address that is not
-    # in query_ip_allowlist — in CI the fixture arrives over a published port,
-    # so it is subject to the flood limit and cannot whitelist itself out of it.
-    if [ "$code" = "524" ] && [ "$attempt" -lt 6 ]; then
+    # 524 is "client is flooding", which the server clears on its own; 9999 is a
+    # transient transport failure (e.g. a freshly started container whose
+    # published port accepted TCP before the server finished binding).
+    if { [ "$code" = "524" ] || [ "$code" = "9999" ]; } && [ "$attempt" -lt 10 ]; then
       attempt=$((attempt + 1))
-      sleep 3
+      sleep 1
       continue
     fi
 
