@@ -32,7 +32,7 @@ jobs:
       # Without call analysis, which needs a Go toolchain the action's image does
       # not carry; govulncheck in vuln.yml already does the reachability check, so
       # this reports everything the database lists for the modules.
-      - uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+      - uses: google/osv-scanner-action/osv-scanner-action@b063649de1d90608953d3544d68935524358a428 # v2.8.1
         with:
           scan-args: |-
             --no-call-analysis=go
